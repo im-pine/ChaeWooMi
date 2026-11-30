@@ -90,7 +90,7 @@ public struct RecordWorkflow: Equatable, Sendable {
             if case .countdown = phase { phase = .failed(reason: problem.message) }
             return []
         case let .success(request):
-            guard case let .record(company, _, _, day) = request else { return [] }
+            guard case let .record(company, _, _, day, _) = request else { return [] }
             problem = nil
             let id = "\(idPrefix)-\(nextID)"
             nextID += 1

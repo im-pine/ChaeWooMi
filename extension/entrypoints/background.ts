@@ -181,14 +181,19 @@ async function askLaunch(
 }
 
 /** 콘텐츠 스크립트 보고 → 보고 있는 탭이면 앱에 보낸다 */
-function handleReport(report: PageReport, tabId: number, post: (message: ExtensionToApp) => void) {
+function handleReport(
+  report: PageReport,
+  tabId: number,
+  openerTabId: number | undefined,
+  post: (message: ExtensionToApp) => void,
+) {
   const message =
     report.kind === 'posting'
       ? tabs.posting(tabId, report.page)
       : report.kind === 'left'
         ? tabs.left(tabId)
         : report.kind === 'complete'
-          ? tabs.complete()
+          ? tabs.complete(tabId, openerTabId, report)
           : tabs.applyButton(tabId, report.covering);
   saveTabs();
   if (message) post(message);
@@ -212,6 +217,16 @@ function listenTabs(post: (message: ExtensionToApp) => void) {
       const message = tabs.navigating(tabId, tab.url);
       saveTabs();
       if (message) post(message);
+    });
+  });
+  // 창을 옮기면 onActivated가 오지 않아 카드가 이전 창의 공고로 남았다. 크롬 밖으로 나가면(WINDOW_ID_NONE) 그대로 둔다
+  browser.windows.onFocusChanged.addListener((windowId) => {
+    if (windowId === browser.windows.WINDOW_ID_NONE) return;
+    void ready.then(async () => {
+      const [tab] = await browser.tabs.query({ active: true, windowId });
+      if (tab?.id === undefined) return;
+      post(tabs.activate(tab.id));
+      saveTabs();
     });
   });
   browser.tabs.onRemoved.addListener(
@@ -260,7 +275,9 @@ export default defineBackground(() => {
       'kind' in message &&
       tabId !== undefined
     ) {
-      void ready.then(() => handleReport(message as PageReport, tabId, connection.post));
+      const report = message as PageReport;
+      const opener = sender.tab?.openerTabId;
+      void ready.then(() => handleReport(report, tabId, opener, connection.post));
     }
     return undefined;
   });

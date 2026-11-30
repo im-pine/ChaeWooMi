@@ -24,8 +24,9 @@ export type PageLeftMessage = { type: 'pageLeft' };
 export type ApplyButtonMessage = { type: 'applyButton'; covering: boolean };
 
 /**
- * 지원 완료 화면 감지 (HIS-017). 완료 화면은 공고 주소가 아닐 수 있어 가장 최근 공고의 회사 정보를 싣는다.
- * 앱이 5초 카운트다운 뒤 12.0 기록을 요청한다. 공고 원문은 싣지 않는다
+ * 지원 완료 화면 감지 (HIS-017). 공고 원문은 싣지 않는다.
+ * `verified`: 완료 화면 주소의 공고 번호가 이 공고와 같음 → 앱이 5초 카운트다운 뒤 12.0 기록을 요청한다.
+ * 아니면 앱은 사람이 회사를 확인한 뒤에만 기록한다.
  */
 export type ApplyCompleteMessage = {
   type: 'applyComplete';
@@ -33,6 +34,7 @@ export type ApplyCompleteMessage = {
   url: string;
   companies: string[];
   title?: string;
+  verified: boolean;
 };
 
 /** 다시 읽기 요청을 받았지만 지금 탭이 지정 사이트 공고가 아님 → 앱은 새로고침을 건너뛰고 직접 입력으로 */
@@ -92,7 +94,8 @@ const isApplyComplete = (value: Record<string, unknown>) =>
   typeof value.site === 'string' &&
   typeof value.url === 'string' &&
   isStrings(value.companies) &&
-  isOptionalString(value.title);
+  isOptionalString(value.title) &&
+  typeof value.verified === 'boolean';
 
 /** 메시지 종류별 모양 검사 */
 const EXTENSION_TO_APP: Record<string, (value: Record<string, unknown>) => boolean> = {

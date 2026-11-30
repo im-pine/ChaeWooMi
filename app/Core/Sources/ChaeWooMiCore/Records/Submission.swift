@@ -8,12 +8,15 @@ public struct Submission: Equatable, Sendable {
     public var platform: String
     /// 사용자가 입력한 그대로의 제출일 (`YYYY-MM-DD`)
     public var submitted: String
+    /// 공고 주소. 세션이 어느 공고인지 대조할 수 있게 요청에 싣는다
+    public var url: String
 
-    public init(company: String, role: String, platform: String, submitted: CalendarDay) {
+    public init(company: String, role: String, platform: String, submitted: CalendarDay, url: String = "") {
         self.company = company
         self.role = role
         self.platform = platform
         self.submitted = submitted.description
+        self.url = url
     }
 
     public enum Problem: Error, Equatable, Sendable {
@@ -53,7 +56,8 @@ public struct Submission: Equatable, Sendable {
             company: company,
             role: role.trimmingCharacters(in: .whitespacesAndNewlines),
             platform: platform.trimmingCharacters(in: .whitespacesAndNewlines),
-            submitted: day
+            submitted: day,
+            url: url
         ))
     }
 }

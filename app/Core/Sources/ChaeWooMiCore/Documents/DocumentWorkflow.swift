@@ -159,7 +159,8 @@ public struct DocumentWorkflow: Equatable, Sendable {
         baseline = snapshot?.draftModified
         phase = .commanding(requestID: id)
         let request = SessionRequest.edit(
-            company: input.company, kind: input.kind, draftPath: draft.path, command: text, userEdited: userEdited
+            company: input.company, kind: input.kind, draftPath: draft.path, command: text, userEdited: userEdited,
+            url: input.url
         )
         return [.send(request, id: id)]
     }
@@ -217,7 +218,7 @@ public struct DocumentWorkflow: Equatable, Sendable {
         baseline = snapshot?.pdfModified
         phase = .generatingPDF(requestID: id)
         let request = SessionRequest.pdf(
-            company: input.company, kind: input.kind, draftPath: draft.path, userEdited: userEdited
+            company: input.company, kind: input.kind, draftPath: draft.path, userEdited: userEdited, url: input.url
         )
         return [.send(request, id: id)]
     }

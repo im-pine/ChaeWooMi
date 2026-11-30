@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case let .jobPage(page): cards.handle(.page(page))
         case .pageLeft: cards.handle(.pageLeft)
         case let .applyButton(covering): cards.applyButton(covering: covering)
-        case let .applyComplete(page): records.detected(page)
+        case let .applyComplete(complete): records.detected(complete)
         case .notPosting: cards.notPosting()
         case .hello: break
         }

@@ -21,6 +21,7 @@ final class RecordController {
     @ObservationIgnored private var timer: Task<Void, Never>?
     /// 마지막으로 기록하려던 값 (실패 뒤 고쳐 쓰기)
     @ObservationIgnored private var last: Submission?
+    @ObservationIgnored private var completions = CompletionQueue()
 
     init(settings: AppSettings, sessions: SessionHub, cards: CardStore) {
         self.settings = settings
@@ -30,25 +31,34 @@ final class RecordController {
 
     // MARK: - 시작
 
-    /// 지원 완료 화면 감지 (HIS-017). 회사가 확정되면 5초 카운트다운, 아니면 폼으로 먼저 교정 (HIS-002)
-    func detected(_ page: JobPage) {
-        guard !workflow.isBusy else { return }
+    /// 지원 완료 화면 감지 (HIS-017). 앞 지원을 처리하는 중이면 차례를 기다린다 (버리면 그 지원이 기록되지 않는다)
+    func detected(_ complete: ApplyComplete) {
+        completions.push(complete)
+        startNextCompletion()
+    }
+
+    private func startNextCompletion() {
+        if let complete = completions.next(presenting: presenting, phase: workflow.phase) { start(complete) }
+    }
+
+    /// 완료 화면이 그 공고의 것으로 확인되고 회사가 확정되면 5초 카운트다운, 아니면 사람이 폼에서 확인한 뒤 기록 (HIS-002)
+    private func start(_ complete: ApplyComplete) {
+        let page = complete.page
         notice = nil
         presenting = true
-        let lookup = cards.lookup(page.companies)
         var submission = Submission(
             company: page.companies.first ?? "", role: Submission.role(fromTitle: page.title),
-            platform: platformLabel(page.site), submitted: .today()
+            platform: platformLabel(page.site), submitted: .today(), url: page.url
         )
         last = submission
-        switch lookup {
-        case let .caution(company, _), let .clear(company, _):
+        if let company = complete.autoRecordCompany(lookup: cards.lookup(page.companies)) {
             submission.company = company
             last = submission
             form = nil
             run(.detected(submission))
             startTimer()
-        default:
+        } else {
+            workflow = RecordWorkflow()
             form = submission
         }
     }
@@ -58,7 +68,7 @@ final class RecordController {
         let page = cards.model.page
         return Submission(
             company: company, role: Submission.role(fromTitle: page?.title),
-            platform: page.map { platformLabel($0.site) } ?? "", submitted: .today()
+            platform: page.map { platformLabel($0.site) } ?? "", submitted: .today(), url: page?.url ?? ""
         )
     }
 
@@ -99,6 +109,7 @@ final class RecordController {
         form = nil
         notice = nil
         if !workflow.isBusy { workflow = RecordWorkflow() }
+        startNextCompletion()
     }
 
     // MARK: - 바깥 신호
@@ -130,6 +141,7 @@ final class RecordController {
             send(request, id: id)
         }
         if !isCountingDown { timer?.cancel() }
+        startNextCompletion()
     }
 
     private var isCountingDown: Bool {

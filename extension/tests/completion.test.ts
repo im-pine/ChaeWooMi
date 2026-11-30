@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import { isCompletePage, visibleText } from '@/lib/completion';
-import { completeOnPage } from '@/lib/postingWatch';
+import { completeOnPage, completionSignal } from '@/lib/postingWatch';
 import { DEFAULT_CONFIG, domainSite, type SiteConfig } from '@/lib/siteConfig';
-import { TabPages } from '@/lib/tabPages';
 
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html');
 const wanted = DEFAULT_CONFIG.sites.find((site) => site.id === 'wanted')!;
@@ -78,32 +77,25 @@ describe('지원 완료 화면 감지 — 주소 · 도메인 · 설정 (HIS-017
   });
 });
 
-describe('지원 완료 메시지는 가장 최근 공고의 회사로 보낸다', () => {
-  const page = {
-    type: 'jobPage' as const,
-    site: 'saramin',
-    url: 'https://www.saramin.co.kr/zf_user/jobs/view?rec_idx=1',
-    companies: ['가상전자(주)'],
-    title: '[가상전자(주)] 프론트엔드',
-    postingText: '공고 원문',
-  };
+describe('지원 완료 기록은 완료 화면을 본 순간의 공고를 싣는다', () => {
+  const posting = parse(
+    '<head><meta property="og:title" content="[가상전자(주)] 프론트엔드"></head><body><a class="company">가상전자(주)</a></body>',
+  );
+  const frame = 'https://www.saramin.co.kr/zf_user/member/apply/complete?rec_idx=1&token=비밀';
+  const top = 'https://www.saramin.co.kr/zf_user/jobs/view?rec_idx=1';
 
-  it('공고 탭에서 지원 팝업(다른 탭)으로 옮겨도 그 공고 회사로, 공고 원문은 빼고 보낸다', () => {
-    const tabs = new TabPages();
-    tabs.activate(1);
-    tabs.posting(1, page);
-    tabs.activate(2);
-    tabs.navigating(1);
-    expect(tabs.complete()).toEqual({
-      type: 'applyComplete',
-      site: 'saramin',
-      url: page.url,
-      companies: ['가상전자(주)'],
-      title: '[가상전자(주)] 프론트엔드',
-    });
+  it('맨 바깥이 공고면 그 공고를, 완료 화면 주소는 허용한 쿼리만 남겨 싣는다', () => {
+    const signal = completionSignal(frame, { doc: posting, url: top }, DEFAULT_CONFIG);
+    expect(signal.site).toBe('saramin');
+    expect(signal.page?.url).toBe(top);
+    expect(signal.frameUrl).toBe(
+      'https://www.saramin.co.kr/zf_user/member/apply/complete?rec_idx=1',
+    );
   });
 
-  it('본 공고가 없으면 보내지 않는다', () => {
-    expect(new TabPages().complete()).toBeNull();
+  it('맨 바깥을 읽을 수 없거나 공고가 아니면 공고 없이 보낸다', () => {
+    expect(completionSignal(frame, null, DEFAULT_CONFIG).page).toBeNull();
+    const list = { doc: parse('<body></body>'), url: 'https://www.saramin.co.kr/zf_user/search' };
+    expect(completionSignal(frame, list, DEFAULT_CONFIG).page).toBeNull();
   });
 });
