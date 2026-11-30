@@ -3,7 +3,13 @@ import type { ConnectionState } from '@/lib/native';
 import type { ExtensionToApp, JobPageMessage } from '@/lib/protocol';
 import { RESCAN, type PageReport } from '@/lib/postingWatch';
 import { POSTING_SCRIPT_ID, splitByPermission } from '@/lib/registration';
-import { configProblems, DEFAULT_CONFIG, postingSite, type SiteConfig } from '@/lib/siteConfig';
+import {
+  configProblems,
+  DEFAULT_CONFIG,
+  domainSite,
+  postingSite,
+  type SiteConfig,
+} from '@/lib/siteConfig';
 import { AUTO_RESCAN_DELAY_MS, AutoRescan } from '@/lib/autoRescan';
 import { TabPages, type TabPagesState } from '@/lib/tabPages';
 import {
@@ -190,24 +196,46 @@ async function askLaunch(
 function handleReport(
   report: PageReport,
   tabId: number,
-  openerTabId: number | undefined,
+  where: { url?: string; site?: string },
   post: (message: ExtensionToApp) => void,
 ) {
   const message =
     report.kind === 'posting'
       ? tabs.posting(tabId, report.page, report.externalUrl)
       : report.kind === 'left'
-        ? tabs.left(tabId)
+        ? tabs.left(tabId, where.url, where.site)
         : report.kind === 'complete'
-          ? tabs.complete(tabId, openerTabId, report)
+          ? tabs.complete(tabId, report)
           : tabs.applyButton(tabId, report.covering);
   saveTabs();
   if (message) post(message);
   if (message && report.kind === 'posting') void askLaunch(tabId, report.page, post);
 }
 
+/** 콘텐츠 스크립트 보고. 지원 탭이 공고와 같은 사이트인지(서브도메인이 달라도) 설정 도메인으로 본다 */
+async function receiveReport(
+  report: PageReport,
+  tabId: number,
+  url: string | undefined,
+  post: (message: ExtensionToApp) => void,
+) {
+  const site = url ? domainSite(url, await currentConfig())?.id : undefined;
+  handleReport(report, tabId, { url, site }, post);
+}
+
+/** 공고 탭에서 연 새 탭(잡코리아 즉시 지원)은 연 순간의 공고를 기억한다 */
+function listenNewTabs() {
+  browser.tabs.onCreated.addListener(
+    (tab) =>
+      void ready.then(() => {
+        if (tab.id !== undefined && tabs.created(tab.id, tab.openerTabId)) saveTabs();
+      }),
+  );
+}
+
 /** 탭 전환 · 이동 · 닫기를 보고 있는 탭의 공고 상태로 바꿔 앱에 보낸다. 처리는 저장된 기억을 읽은 뒤에 한다 */
 function listenTabs(post: (message: ExtensionToApp) => void) {
+  listenNewTabs();
   browser.tabs.onActivated.addListener(
     ({ tabId }) =>
       void ready.then(() => {
@@ -281,9 +309,9 @@ export default defineBackground(() => {
       'kind' in message &&
       tabId !== undefined
     ) {
-      const report = message as PageReport;
-      const opener = sender.tab?.openerTabId;
-      void ready.then(() => handleReport(report, tabId, opener, connection.post));
+      void ready.then(() =>
+        receiveReport(message as PageReport, tabId, sender.url, connection.post),
+      );
     }
     return undefined;
   });

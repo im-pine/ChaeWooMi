@@ -9,6 +9,12 @@ describe('민감 글자 · 주소 거르기 (SEC-002)', () => {
     expect(sanitizeUrl(url)).toBe('https://www.saramin.co.kr/zf_user/jobs/view?rec_idx=123');
   });
 
+  it('잡코리아 지원 완료 화면의 공고 번호 gNo는 대소문자와 상관없이 남긴다', () => {
+    const url =
+      'https://www.jobkorea.co.kr/Recruit/OnPass/OnPassResult?gNo=7&R_No=1&co_pass_no=2&traceId=x';
+    expect(sanitizeUrl(url)).toBe('https://www.jobkorea.co.kr/Recruit/OnPass/OnPassResult?gNo=7');
+  });
+
   it('JWT · 이메일 · 휴대전화 · 긴 키 모양을 가린다', () => {
     const text =
       '가상전자 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl tester@example.com 010-1234-5678 ' +
