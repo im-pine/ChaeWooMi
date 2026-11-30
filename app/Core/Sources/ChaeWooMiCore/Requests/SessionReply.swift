@@ -15,6 +15,8 @@ public struct SessionReply: Equatable, Sendable {
     public let reason: String?
     /// 분석 · 작성에 없는 항목 (ANL-003 보완 안내)
     public let missing: [String]
+    /// 지원 검증 회신의 항목별 결과 (`확인:` · `메일 없음:` 줄)
+    public let verifications: [VerificationResult]
     /// 회신 아래 붙은 `[CAREER-DB 반영 요청]` 블록 (DOC-031). 채우미는 복사 카드로만 보인다
     public let careerDBRequest: String?
 
@@ -45,7 +47,7 @@ public struct SessionReply: Equatable, Sendable {
         return SessionReply(
             id: id, outcome: .failed, company: company, file: file,
             reason: "요청한 회사(\(expectedCompany))와 회신의 회사(\(company))가 다릅니다",
-            missing: missing, careerDBRequest: careerDBRequest
+            missing: missing, verifications: verifications, careerDBRequest: careerDBRequest
         )
     }
 
@@ -67,6 +69,7 @@ public struct SessionReply: Equatable, Sendable {
             file: value("파일", in: plain),
             reason: value("사유", in: plain),
             missing: value("누락", in: plain).map(splitList) ?? [],
+            verifications: verificationLines(plain),
             careerDBRequest: careerStart.map {
                 body[$0...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -88,6 +91,28 @@ public struct SessionReply: Equatable, Sendable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.hasPrefix("\(key):") }
             .map { String($0.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// `확인: 회사 | 2026-11-30 | 공고 주소` · `메일 없음: 회사 | 2026-11-30 | 공고 주소` (주소는 없어도 된다)
+    private static func verificationLines(_ lines: ArraySlice<String>) -> [VerificationResult] {
+        lines.compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let found: Bool
+            let rest: Substring
+            if line.hasPrefix("확인:") {
+                found = true
+                rest = line.dropFirst(3)
+            } else if line.hasPrefix("메일 없음:") {
+                found = false
+                rest = line.dropFirst(6)
+            } else {
+                return nil
+            }
+            let parts = rest.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count >= 2, !parts[0].isEmpty, let day = CalendarDay(leadingIn: parts[1]) else { return nil }
+            let url = parts.count >= 3 && !parts[2].isEmpty ? parts[2] : nil
+            return VerificationResult(company: parts[0], submitted: day, url: url, found: found)
+        }
     }
 
     private static func splitList(_ text: String) -> [String] {

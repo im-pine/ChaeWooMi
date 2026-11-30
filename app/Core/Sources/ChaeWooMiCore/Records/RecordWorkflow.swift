@@ -1,16 +1,16 @@
 import Foundation
 
-/// 지원 기록 한 건: (지원 완료 감지 → 5초 카운트다운) 또는 직접 기록 폼 → JOB-ANALYSIS에 12.0 기록 요청 → 12.0 재조회 확인.
-/// 채우미는 12.0을 쓰지 않는다 (HIS-005). 성공 표시는 다시 읽은 12.0에 기록이 보일 때만 한다 (HIS-013).
+/// 지원 완료 한 건의 카드: (지원 완료 감지 → 5초 카운트다운) 또는 직접 기록 폼 → JOB-ANALYSIS에 기록 요청.
+/// **요청을 보내면 끝난다** — 세션 회신 · 12.0 반영은 기다리지 않고 `RecordTracker`가 따로 지켜본다.
+/// 연달아 지원해도 앞 지원의 기록을 기다리며 쌓이지 않게 (사용자 요청 2026-11-30: 지원 여부는 빠르게, 검증은 나중에 일괄).
+/// 채우미는 12.0을 쓰지 않는다 (HIS-005).
 public struct RecordWorkflow: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case idle
         /// 지원 완료 화면 감지: 남은 초가 0이 되면 기록 요청, 그 전에 취소하면 기록하지 않음 (HIS-017)
         case countdown(remaining: Int, Submission)
-        /// 기록 요청을 보내고 12.0 반영을 기다림
-        case recording(requestID: String, company: String, submitted: CalendarDay)
-        /// 12.0에서 확인함
-        case recorded(company: String, submitted: CalendarDay)
+        /// 기록 요청을 보냄. 다음 지원 완료를 바로 시작할 수 있다
+        case requested(company: String, submitted: CalendarDay)
         case failed(reason: String)
     }
 
@@ -22,17 +22,26 @@ public struct RecordWorkflow: Equatable, Sendable {
         case cancel
         /// 폼의 기록 버튼 · 카운트다운 카드의 기록 버튼 (HIS-001 · HIS-002)
         case confirm(Submission, today: CalendarDay)
-        /// 12.0을 다시 읽음
-        case records([ApplicationRecord])
-        /// 세션 회신. 회신 전에 다시 읽은 12.0을 함께 넣는다
-        case reply(SessionReply, records: [ApplicationRecord])
+
+        /// 이 사건이 기록할 제출 (확인 버튼)
+        public var submission: Submission? {
+            if case let .confirm(submission, _) = self { return submission }
+            return nil
+        }
     }
 
     public enum Effect: Equatable, Sendable {
+        /// 기록 요청을 보낸다. 회신은 `RecordTracker`가 이 요청으로 판정한다
         case send(SessionRequest, id: String)
     }
 
     public static let countdownSeconds = 5
+
+    /// 카운트다운 중인 제출 (시간이 다 되면 이 값으로 기록한다)
+    public var countingDown: Submission? {
+        if case let .countdown(_, submission) = phase { return submission }
+        return nil
+    }
 
     public private(set) var phase: Phase = .idle
     /// 폼 값이 틀려 요청하지 않음 (폼에 표시)
@@ -44,11 +53,10 @@ public struct RecordWorkflow: Equatable, Sendable {
         self.idPrefix = idPrefix
     }
 
+    /// 카운트다운 중에만 바쁘다. 요청을 보낸 뒤에는 다음 지원 완료를 받는다
     public var isBusy: Bool {
-        switch phase {
-        case .countdown, .recording: true
-        default: false
-        }
+        if case .countdown = phase { return true }
+        return false
     }
 
     public mutating func handle(_ event: Event, today: CalendarDay = .today()) -> [Effect] {
@@ -65,12 +73,7 @@ public struct RecordWorkflow: Equatable, Sendable {
             phase = .idle
             return []
         case let .confirm(submission, day):
-            if case .recording = phase { return [] }
             return submit(submission, today: day)
-        case let .records(rows):
-            return verify(rows, failIfMissing: false)
-        case let .reply(reply, rows):
-            return replied(reply, rows)
         }
     }
 
@@ -94,29 +97,8 @@ public struct RecordWorkflow: Equatable, Sendable {
             problem = nil
             let id = "\(idPrefix)-\(nextID)"
             nextID += 1
-            phase = .recording(requestID: id, company: company, submitted: day)
+            phase = .requested(company: company, submitted: day)
             return [.send(request, id: id)]
         }
-    }
-
-    private mutating func replied(_ reply: SessionReply, _ rows: [ApplicationRecord]) -> [Effect] {
-        guard case let .recording(id, _, _) = phase, reply.id == id else { return [] }
-        if reply.outcome == .failed {
-            phase = .failed(reason: reply.reason ?? "세션이 기록하지 못했습니다")
-            return []
-        }
-        return verify(rows, failIfMissing: true)
-    }
-
-    /// 회사 행의 최근 제출일이 그 날이거나, 더 최근 지원이 있어 비고에 그 날이 남았으면 반영된 것
-    private mutating func verify(_ rows: [ApplicationRecord], failIfMissing: Bool) -> [Effect] {
-        guard case let .recording(_, company, day) = phase else { return [] }
-        if case let .matched(_, matched) = CompanyMatcher.match(candidates: [company], records: rows),
-           matched.contains(where: { $0.lastSubmitted == day || $0.note.contains(day.description) }) {
-            phase = .recorded(company: company, submitted: day)
-        } else if failIfMissing {
-            phase = .failed(reason: "세션은 완료라고 했지만 12.0에서 기록을 찾지 못했습니다")
-        }
-        return []
     }
 }

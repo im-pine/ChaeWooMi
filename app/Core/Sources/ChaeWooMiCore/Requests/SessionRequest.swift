@@ -15,11 +15,13 @@ public enum SessionRequest: Equatable, Sendable {
     case edit(company: String, kind: DocumentKind, draftPath: String, command: String, userEdited: Bool, url: String)
     case pdf(company: String, kind: DocumentKind, draftPath: String, userEdited: Bool, url: String)
     case record(company: String, role: String, platform: String, submitted: CalendarDay, url: String)
+    /// 기록한 지원들을 지원 완료 메일로 일괄 확인한다 (지원 검증). 한 요청에 여러 회사
+    case verify(items: [VerifyItem])
 
     /// 받는 세션 (AGT-005). 분석 · 지원 기록은 JOB-ANALYSIS, 이력서는 RESUME, 자소서는 APPLICATION
     public var role: SessionRole {
         switch self {
-        case .analysis, .record: .jobAnalysis
+        case .analysis, .record, .verify: .jobAnalysis
         case .resumeDraft: .resume
         case .coverLetterDraft: .application
         case let .edit(_, kind, _, _, _, _), let .pdf(_, kind, _, _, _): kind == .resume ? .resume : .application
@@ -34,21 +36,29 @@ public enum SessionRequest: Equatable, Sendable {
         case .edit: "수정"
         case .pdf: "PDF 생성"
         case .record: "지원 기록"
+        case .verify: "지원 검증"
         }
     }
 
-    /// 이 요청의 기업. 어느 기업의 요청인지 머리 줄 · 항목 · 회신에 모두 적고, 회신과 대조한다
-    public var company: String {
+    /// 이 요청의 기업. 어느 기업의 요청인지 머리 줄 · 항목 · 회신에 모두 적고, 회신과 대조한다.
+    /// 여러 회사를 한 번에 묻는 지원 검증은 nil (항목마다 회사를 적는다)
+    public var company: String? {
         switch self {
         case let .analysis(company, _, _, _, _, _), let .resumeDraft(company, _, _, _),
              let .coverLetterDraft(company, _, _, _, _), let .edit(company, _, _, _, _, _),
              let .pdf(company, _, _, _, _), let .record(company, _, _, _, _):
             company
+        case .verify:
+            nil
         }
     }
 
     /// 세션에 보낼 글 (글자 그대로 전달된다)
     public func text(id: String) -> String {
+        guard let company else {
+            let head = "[채우미 요청] \(kindLabel) id=\(id)"
+            return ([head] + fields + RequestText.verifyReplyFormat(id: id)).joined(separator: "\n")
+        }
         let head = RequestText.header(kindLabel, id: id, company: company)
         return ([head] + fields + saveLines + RequestText.replyFormat(id: id, company: company) + untrusted)
             .joined(separator: "\n")
@@ -71,7 +81,10 @@ public enum SessionRequest: Equatable, Sendable {
         case let .pdf(company, _, path, edited, url):
             ["회사: \(company)", "공고 주소: \(url)", "초안: \(path)", RequestText.edited(edited)]
         case let .record(company, role, platform, submitted, url):
-            ["회사: \(company)", "공고 주소: \(url)", "직무: \(role)", "플랫폼: \(platform)", "제출일: \(submitted)"]
+            ["회사: \(company)", "공고 주소: \(url)", "직무: \(role)", "플랫폼: \(platform)", "제출일: \(submitted)",
+             RequestText.fastRecord]
+        case let .verify(items):
+            ["건수: \(items.count)", RequestText.verifyInstruction] + items.map(\.line)
         }
     }
 
@@ -94,9 +107,26 @@ public enum SessionRequest: Equatable, Sendable {
         case let .analysis(_, _, _, text, _, _), let .resumeDraft(_, _, text, _),
              let .coverLetterDraft(_, _, text, _, _):
             RequestText.untrustedBlock("공고 원문", text)
-        case .edit, .pdf, .record:
+        case .edit, .pdf, .record, .verify:
             []
         }
+    }
+}
+
+/// 지원 검증 항목 한 줄 (회사 | 제출일 | 공고 주소)
+public struct VerifyItem: Equatable, Sendable {
+    public let company: String
+    public let submitted: CalendarDay
+    public let url: String
+
+    public init(company: String, submitted: CalendarDay, url: String) {
+        self.company = company
+        self.submitted = submitted
+        self.url = url
+    }
+
+    var line: String {
+        "- \(RequestText.oneLine(company)) | \(submitted) | \(RequestText.oneLine(url))"
     }
 }
 
@@ -160,6 +190,24 @@ enum RequestText {
             "실패면: [채우미 회신] id=\(id) 결과=실패 / 다음 줄에 회사: \(company) / 사유: <한 줄> / 누락: <항목, 쉼표로> (있을 때만)",
             "대조: 요청의 회사 · 공고 주소가 맞지 않거나 다른 기업의 일로 판단되면 파일을 고치지 말고 결과=실패로 회신하고, 사유에 확인한 회사를 적는다",
             "이번 작업에서 [CAREER-DB 반영 요청] 블록을 냈다면 회신 아래에 그대로 붙인다"
+        ]
+    }
+
+    /// 지원 기록은 메일을 기다리지 않는다. 메일 기준 기록은 지원 검증 때 한다 (사용자 결정 2026-11-30)
+    static let fastRecord =
+        "처리: 12.0 지원 현황만 바로 갱신하고 바로 회신한다. 지원 완료 메일을 기다리거나 확인하지 않는다. 12.0.1 전체 지원 이력 · 제출본.md는 지원 검증 요청 때 반영한다"
+
+    static let verifyInstruction =
+        "할 일: 아래 각 항목을 지원 완료 메일로 확인한다. 메일이 있는 항목은 12.0.1 전체 지원 이력 · 제출본.md에 반영하되 이미 있으면 다시 넣지 않는다. 메일이 없는 항목은 아무 파일도 고치지 않는다. 12.0은 고치지 않는다. 같은 회사 · 같은 날 항목이 여럿이면 메일 수만큼만 확인으로 적는다"
+
+    /// 지원 검증 회신: 항목마다 한 줄. 결과가 없는 항목은 다음 검증에서 다시 묻는다
+    static func verifyReplyFormat(id: String) -> [String] {
+        [
+            "회신: 끝나면 SendMessage로 이 메시지를 보낸 세션에 아래 형식으로만 한 번 보낸다. 설명 · 요약은 쓰지 않는다",
+            "[채우미 회신] id=\(id) 결과=완료",
+            "확인: <회사> | <YYYY-MM-DD> | <공고 주소>   (메일이 있는 항목마다 한 줄, 요청의 줄을 그대로)",
+            "메일 없음: <회사> | <YYYY-MM-DD> | <공고 주소>   (메일이 없는 항목마다 한 줄)",
+            "실패면: [채우미 회신] id=\(id) 결과=실패 / 다음 줄에 사유: <한 줄>"
         ]
     }
 

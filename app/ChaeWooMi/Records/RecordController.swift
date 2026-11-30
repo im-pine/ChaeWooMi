@@ -2,8 +2,9 @@ import ChaeWooMiCore
 import Foundation
 import Observation
 
-/// 지원 기록을 진행한다. 판단은 Core `RecordWorkflow`가 하고, 여기서는 1초 타이머 · 세션 요청 ·
-/// 12.0 재조회를 실행한다. 채우미는 12.0을 쓰지 않는다 (HIS-005).
+/// 지원 기록을 진행한다. 판단은 Core `RecordWorkflow`(카드) · `RecordTracker`(회신)가 하고,
+/// 여기서는 1초 타이머 · 세션 요청 · 12.0 재조회를 실행한다. 채우미는 12.0을 쓰지 않는다 (HIS-005).
+/// 기록 요청을 보내면 카드는 바로 다음 지원 완료로 넘어간다. 실패한 기록은 나중에 고쳐 쓰는 카드로 다시 보인다
 @MainActor
 @Observable
 final class RecordController {
@@ -22,11 +23,20 @@ final class RecordController {
     /// 마지막으로 기록하려던 값 (실패 뒤 고쳐 쓰기)
     @ObservationIgnored private var last: Submission?
     @ObservationIgnored private var completions = CompletionQueue()
+    /// 회신을 기다리는 기록 요청들 (여러 건이 함께 기다린다)
+    @ObservationIgnored private var tracker = RecordTracker()
+    /// 실패해 고쳐 써야 할 기록 (카드가 비면 차례로 보인다)
+    @ObservationIgnored private var failures: [(Submission, String)] = []
+    @ObservationIgnored private let applications: ApplicationsStore
+    /// 회신을 기다리는 기록의 폼 값 (실패하면 그 값으로 고쳐 쓰는 폼을 연다)
+    @ObservationIgnored private var submissions: [String: Submission] = [:]
+    @ObservationIgnored private var overdueTimer: Task<Void, Never>?
 
-    init(settings: AppSettings, sessions: SessionHub, cards: CardStore) {
+    init(settings: AppSettings, sessions: SessionHub, cards: CardStore, applications: ApplicationsStore) {
         self.settings = settings
         self.sessions = sessions
         self.cards = cards
+        self.applications = applications
     }
 
     // MARK: - 시작
@@ -91,14 +101,16 @@ final class RecordController {
     func confirm(_ submission: Submission) {
         notice = nil
         last = submission
-        run(.confirm(submission, today: .today()))
-        // 폼 값이 틀리면 그 폼에 문제를 보이고(카드 폼이면 카드에 남김), 요청이 나갈 때만 카드로 진행을 보인다
-        if workflow.problem != nil {
-            if presenting { form = submission }
-            return
-        }
+        let wasPresenting = presenting
+        // 요청을 보내면 run 안에서 다음 지원 완료 카드가 바로 뜰 수 있다. 카드 상태는 run 전에 정한다
         form = nil
         presenting = true
+        run(.confirm(submission, today: .today()))
+        // 폼 값이 틀리면 그 폼에 문제를 보인다 (상세 폼에서 눌렀으면 카드를 띄우지 않는다)
+        if workflow.problem != nil {
+            presenting = wasPresenting
+            if wasPresenting { form = submission }
+        }
     }
 
     /// 카운트다운 안의 취소: 기록하지 않는다
@@ -119,33 +131,64 @@ final class RecordController {
     }
 
     func dismiss() {
-        guard !isRecording else { return }
         timer?.cancel()
         presenting = false
         form = nil
         notice = nil
         if !workflow.isBusy { workflow = RecordWorkflow() }
         startNextCompletion()
+        showNextFailure()
     }
 
     // MARK: - 바깥 신호
 
-    /// 12.0이 바뀜 (CardStore가 다시 읽은 뒤)
-    func filesChanged() {
-        run(.records(records))
-    }
-
     func received(_ reply: SessionReply) {
         // 회신이 FSEvents보다 먼저 올 수 있어 12.0을 다시 읽고 판정한다 (HIS-013)
         cards.reloadVault()
-        run(.reply(reply, records: records))
+        if let outcome = tracker.replied(reply, records: records) { handle(outcome) }
+    }
+
+    /// 12.0이 바뀜 (CardStore가 다시 읽은 뒤): 회신을 빠뜨렸어도 반영된 기록은 끝낸다
+    func filesChanged() {
+        for outcome in tracker.filesChanged(records: records) { handle(outcome) }
+    }
+
+    /// 1분마다: 회신도 12.0 반영도 없이 오래된 기록을 실패로 알린다
+    func startOverdueCheck() {
+        overdueTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(60))
+                guard let self else { return }
+                cards.reloadVault()
+                filesChanged()
+                for outcome in tracker.overdue() { handle(outcome) }
+            }
+        }
     }
 
     // MARK: - 내부
 
-    private var isRecording: Bool {
-        if case .recording = workflow.phase { return true }
-        return false
+    private func handle(_ outcome: RecordTracker.Outcome) {
+        switch outcome {
+        case let .recorded(sent):
+            submissions[sent.id] = nil
+            applications.recorded(id: sent.id, company: sent.company, submitted: sent.submitted, url: sent.url)
+        case let .failed(sent, reason):
+            applications.recordFailed(id: sent.id)
+            failures.append((submissions.removeValue(forKey: sent.id) ?? draft(company: sent.company), reason))
+            showNextFailure()
+        }
+    }
+
+    /// 카드가 비어 있으면 실패한 기록을 고쳐 쓰는 폼으로 보인다
+    private func showNextFailure() {
+        guard !presenting, !failures.isEmpty else { return }
+        let (submission, reason) = failures.removeFirst()
+        presenting = true
+        workflow = RecordWorkflow()
+        last = submission
+        form = submission
+        notice = "\(submission.company) 기록 실패: \(reason)"
     }
 
     private var records: [ApplicationRecord] {
@@ -153,11 +196,30 @@ final class RecordController {
     }
 
     private func run(_ event: RecordWorkflow.Event) {
+        let submitting = event.submission ?? workflow.countingDown
         for case let .send(request, id) in workflow.handle(event) {
+            tracker.sent(id: id, request)
+            if case let .record(company, _, _, day, url) = request {
+                applications.requested(id: id, company: company, submitted: day, url: url)
+            }
+            // 실패하면 사용자가 고쳐 쓸 수 있게 폼 값을 둔다
+            if let submitting { submissions[id] = submitting }
             send(request, id: id)
         }
         if !isCountingDown { timer?.cancel() }
         startNextCompletion()
+        closeAfterRequest()
+    }
+
+    /// 기록 요청을 보낸 카드는 잠깐 "요청함"을 보이고 닫는다 (다음 지원 완료가 오면 그 카드로 바로 바뀐다)
+    private func closeAfterRequest() {
+        guard case .requested = workflow.phase else { return }
+        let shown = workflow
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, presenting, form == nil, workflow == shown else { return }
+            dismiss()
+        }
     }
 
     private var isCountingDown: Bool {
@@ -180,9 +242,7 @@ final class RecordController {
         let roster = settings.sessionRoster
         Task {
             guard let refusal = await sessions.send(request, id: id, roster: roster) else { return }
-            notice = refusal
-            form = last
-            workflow = RecordWorkflow()
+            if let outcome = tracker.refused(id: id, reason: refusal) { handle(outcome) }
         }
     }
 

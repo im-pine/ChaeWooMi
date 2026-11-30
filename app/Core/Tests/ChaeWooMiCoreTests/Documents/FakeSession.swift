@@ -88,6 +88,8 @@ final class FakeSession {
         case let .record(company, role, platform, submitted, _):
             if !skipsRecordWrite { try recordRow(company, role, platform, submitted) }
             return "12 JobOpening/12.0 지원 현황.md"
+        case .verify:
+            return "12 JobOpening/12.0.1 전체 지원 이력.md"
         }
     }
 
