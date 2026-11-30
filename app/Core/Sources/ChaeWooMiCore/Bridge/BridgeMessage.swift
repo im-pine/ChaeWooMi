@@ -30,6 +30,9 @@ public struct JobPage: Codable, Equatable, Sendable {
         self.title = title
         self.postingText = postingText
     }
+
+    /// 외부 사이트(동기화로 읽음)인가. 사이트 값이 설정 id가 아니라 호스트 이름이다
+    public var isExternal: Bool { site.contains(".") }
 }
 
 /// 지원 완료 화면 감지. 공고 정보(원문 없음)와, 완료 화면이 그 공고의 것임을 확인했는지.

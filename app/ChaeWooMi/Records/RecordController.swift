@@ -50,6 +50,10 @@ final class RecordController {
             company: page.companies.first ?? "", role: Submission.role(fromTitle: page.title),
             platform: platformLabel(page.site), submitted: .today(), url: page.url
         )
+        // 외부 사이트 완료 신호에는 회사가 없을 수 있다. 같은 사이트 카드에서 사용자가 확정한 회사를 폼에 넣는다
+        if page.companies.isEmpty, page.isExternal, cards.model.page?.site == page.site {
+            submission.company = cards.confirmedCompany ?? ""
+        }
         last = submission
         if let company = complete.autoRecordCompany(lookup: cards.lookup(page.companies)) {
             submission.company = company
@@ -61,6 +65,18 @@ final class RecordController {
             workflow = RecordWorkflow()
             form = submission
         }
+    }
+
+    /// 외부 사이트 상세의 지원 완료 버튼: 사용자가 직접 눌렀으니 바로 5초 카운트다운 (자동 감지를 놓친 경우)
+    func completeManually(company: String) {
+        guard !presenting else { return }
+        notice = nil
+        presenting = true
+        let submission = draft(company: company)
+        last = submission
+        form = nil
+        run(.detected(submission))
+        startTimer()
     }
 
     /// 상세보기의 지원 완료 기록 폼 초기값 (HIS-001 · HIS-003)

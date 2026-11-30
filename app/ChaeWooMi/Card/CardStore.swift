@@ -189,8 +189,8 @@ final class CardStore {
 
     private func unavailableReason(company: String?) -> String? {
         if company == nil { return "회사를 먼저 확인하세요" }
-        // 수동 카드는 공고 원문이 없어 분석 · 서류를 요청할 수 없다 (APP-018)
-        if model.page == nil { return "공고 원문이 없어 지정 사이트 공고에서만 쓸 수 있습니다" }
+        // 공고를 읽지 않은 수동 카드는 공고 원문이 없어 분석 · 서류를 요청할 수 없다 (APP-018)
+        if model.page == nil { return "공고 원문이 없습니다. 확장 아이콘의 동기화로 이 페이지를 읽어 주세요" }
         return nil
     }
 

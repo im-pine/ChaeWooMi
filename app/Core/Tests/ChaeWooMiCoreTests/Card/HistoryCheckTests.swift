@@ -38,7 +38,7 @@ struct HistoryCheckTests {
     func notPostingSkips() {
         var check = HistoryCheck()
         _ = check.start(extensionVersion: "0.2.0")
-        #expect(check.notPosting() == [.manual(reason: "지정 사이트 공고 페이지가 아니라 회사명을 직접 입력합니다")])
+        #expect(check.notPosting() == [.manual(reason: "지정 사이트 공고가 아닙니다. 확장 아이콘의 동기화로 이 페이지를 읽거나 회사명을 입력하세요")])
         #expect(!check.isChecking)
         var idle = HistoryCheck()
         #expect(idle.notPosting().isEmpty)

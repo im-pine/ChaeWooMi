@@ -45,6 +45,11 @@ export function postingKey(raw: string): string | null {
 const shownPosting = (signal: CompletionSignal) =>
   signal.page?.companies.length ? signal.page : undefined;
 
+/** 해시만 다르면 같은 페이지 */
+export function sameExternalPage(a: string, b: string): boolean {
+  return a.split('#')[0] === b.split('#')[0];
+}
+
 /** `posting`이 없으면(어느 공고인지 모르거나 다른 공고) 회사를 채우지 않고 완료 화면 주소를 싣는다 */
 function completionMessage(
   signal: CompletionSignal,
@@ -73,6 +78,7 @@ export type TabPagesState = {
   active: number | null;
   lastPostings?: [number, JobPageMessage][];
   completed?: string[];
+  externalUrls?: [number, string][];
 };
 
 export class TabPages {
@@ -82,9 +88,13 @@ export class TabPages {
   private lastPostings = new Map<number, JobPageMessage>();
   /** 자동 기록으로 보낸 공고 주소. 프레임이 여럿이거나 완료 화면을 다시 열어도 한 공고는 한 번만 자동 기록한다 */
   private completed = new Set<string>();
+  /** 동기화 중인 외부 사이트 탭의 전체 주소. 외부 공고 주소는 쿼리를 일부 지우므로 이동 판단은 원래 주소로 한다 */
+  private externalUrls = new Map<number, string>();
 
   /** 탭의 공고가 바뀜. 보고 있는 탭이면 앱에 보낼 메시지 */
-  posting(tabId: number, page: JobPageMessage): ExtensionToApp | null {
+  posting(tabId: number, page: JobPageMessage, externalUrl?: string): ExtensionToApp | null {
+    if (externalUrl) this.externalUrls.set(tabId, externalUrl);
+    else this.externalUrls.delete(tabId);
     this.pages.set(tabId, page);
     this.lastPostings.set(tabId, page);
     return tabId === this.active ? page : null;
@@ -92,6 +102,7 @@ export class TabPages {
 
   /** 탭이 공고가 아닌 페이지로 옮김 */
   left(tabId: number): ExtensionToApp | null {
+    this.externalUrls.delete(tabId);
     const had = this.pages.delete(tabId);
     return tabId === this.active && had ? { type: 'pageLeft' } : null;
   }
@@ -116,9 +127,17 @@ export class TabPages {
    * 주소가 해시만 다르면 같은 문서라 공고를 지우지 않는다 (사람인은 공고를 연 뒤 `#seq=0`을 붙인다)
    */
   navigating(tabId: number, url?: string): ExtensionToApp | null {
+    const external = this.externalUrls.get(tabId);
+    if (external !== undefined)
+      return url && sameExternalPage(external, url) ? null : this.left(tabId);
     const page = this.pages.get(tabId);
     if (page && url && sameDocument(page.url, url)) return null;
     return this.left(tabId);
+  }
+
+  /** 외부 사이트 동기화 중인 탭인가 */
+  isExternal(tabId: number): boolean {
+    return this.externalUrls.has(tabId);
   }
 
   /** 이 탭의 공고를 알고 있는가 */
@@ -133,6 +152,7 @@ export class TabPages {
       active: this.active,
       lastPostings: [...this.lastPostings],
       completed: [...this.completed],
+      externalUrls: [...this.externalUrls],
     };
   }
 
@@ -145,6 +165,7 @@ export class TabPages {
     // 이전 버전이 저장한 상태에는 없다. 그때는 지금 열려 있는 공고로 시작한다
     tabs.lastPostings = new Map(state.lastPostings ?? state.pages);
     tabs.completed = new Set(state.completed);
+    tabs.externalUrls = new Map(state.externalUrls);
     return tabs;
   }
 
@@ -157,13 +178,16 @@ export class TabPages {
   complete(tabId: number, openerTabId: number | undefined, signal: CompletionSignal) {
     const source = this.completionSource(tabId, openerTabId, signal);
     const frameKey = postingKey(signal.frameUrl);
-    const verified = !!source && frameKey !== null && frameKey === postingKey(source.url);
+    // 외부 사이트는 문구로만 찾아 믿을 수 없다. 공고 번호가 같아 보여도 자동 기록하지 않는다
+    const external = this.externalUrls.has(tabId);
+    const verified =
+      !external && !!source && frameKey !== null && frameKey === postingKey(source.url);
     if (verified) {
       if (this.completed.has(source.url)) return null;
       this.completed.add(source.url);
     }
     // 번호로 확인되지 않으면 기억해 둔 공고로 채우지 않는다. 지금 화면에 떠 있는 공고만 확인 폼에 미리 넣는다
-    const shown = frameKey === null ? shownPosting(signal) : undefined;
+    const shown = external || frameKey === null ? shownPosting(signal) : undefined;
     return completionMessage(signal, verified, verified ? source : shown);
   }
 

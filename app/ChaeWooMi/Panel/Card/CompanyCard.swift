@@ -67,6 +67,9 @@ struct DetailSection: View {
             Divider()
             records
             if let recordController = store.records {
+                if store.model.page?.isExternal == true {
+                    ExternalCompleteButton(records: recordController, company: company)
+                }
                 RecordDetail(records: recordController, company: company)
             }
             Text("문서").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
