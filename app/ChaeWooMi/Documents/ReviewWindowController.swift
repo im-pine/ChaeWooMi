@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 검토 모달 창 (디자인 약 1180×724, DOC-017). 이력서 · 자소서가 각자 창을 써 함께 검토한다 (사용자 요청 2026-10-19)
 @MainActor
-final class ReviewWindowController {
+final class ReviewWindowController: NSObject, NSWindowDelegate {
     static let contentSize = NSSize(width: 1180, height: 724)
 
     let model = ReviewModel()
@@ -15,6 +15,12 @@ final class ReviewWindowController {
     init(controller: DocumentController, kind: DocumentKind) {
         self.controller = controller
         self.kind = kind
+        super.init()
+    }
+
+    /// 사용자가 닫기 버튼 · ⌘W로 닫음. 승인 · 보관 때의 `orderOut`은 닫기가 아니라 여기로 오지 않는다
+    func windowWillClose(_ notification: Notification) {
+        controller?.closeReview(kind)
     }
 
     func show(draft: URL, layout: VaultLayout?) {
@@ -55,6 +61,7 @@ final class ReviewWindowController {
         window.contentViewController = host
         window.setContentSize(Self.contentSize)
         window.isReleasedWhenClosed = false
+        window.delegate = self
         // 다른 앱(공고를 보던 Chrome 등)으로 넘어가도 숨기지 않는다 (NSPanel 기본값은 숨김)
         window.hidesOnDeactivate = false
         window.center()

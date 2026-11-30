@@ -82,6 +82,12 @@ public struct AnalysisWorkflow: Equatable, Sendable {
 
     private var isRunning: Bool { requestID != nil }
 
+    /// 다른 회사 분석이 진행 중이면 그 회사 (한 번에 한 회사만 분석한다). 같은 회사거나 쉬는 중이면 nil
+    public func blockingCompany(for company: String) -> String? {
+        guard isRunning, let running = input?.company, !CompanyName.same(running, company) else { return nil }
+        return running
+    }
+
     private mutating func request(supplement: String?) -> SessionRequest? {
         guard let input else { return nil }
         let id = "\(idPrefix)-\(nextID)"

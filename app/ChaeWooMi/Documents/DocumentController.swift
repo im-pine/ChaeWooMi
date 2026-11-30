@@ -98,6 +98,11 @@ final class DocumentController {
     /// 공고 분석 아이콘 (ANL-001). 이미 분석돼 있으면 요청하지 않는다
     func startAnalysis() {
         guard let page = cards.model.page, let company = cards.confirmedCompany else { return }
+        // 한 번에 한 회사만 분석한다. 예전에는 안내 없이 무시돼 눌러도 반응이 없었다
+        if let running = analysis.blockingCompany(for: company) {
+            notice = "\(running) 공고 분석이 끝난 뒤 요청할 수 있습니다"
+            return
+        }
         analysisCompany = company
         let input = AnalysisWorkflow.Input(
             company: company, platform: platformLabel(page.site), url: page.url, postingText: page.postingText,
@@ -119,6 +124,8 @@ final class DocumentController {
     }
 
     func approve(_ kind: DocumentKind, userEdited: Bool) { run(kind, .approve(userEdited: userEdited)) }
+    /// 모달을 닫음 → 다른 회사의 같은 문서를 막지 않게 잠금을 푼다
+    func closeReview(_ kind: DocumentKind) { run(kind, .closeReview) }
     func archive(_ kind: DocumentKind) { run(kind, .archive) }
     func retry(_ kind: DocumentKind, supplement: String? = nil) { run(kind, .retry(supplement: supplement)) }
 
@@ -144,11 +151,15 @@ final class DocumentController {
 
     // MARK: - 아이콘 상태
 
-    /// 진행 중인 아이콘과 그 단계 이름 (APP-012 덮어쓰기, 초안 작성 중 · PDF 만드는 중 등을 구분)
-    var running: [TaskKind: String] {
+    /// 그 회사의 진행 중인 아이콘과 단계 이름 (APP-012 덮어쓰기). 다른 회사의 작업은 그 회사 카드에만 보인다
+    func running(for company: String?) -> [TaskKind: String] {
+        guard let company else { return [:] }
         let analyzing = DocumentWorkflow.analysisProgressLabel
-        var steps: [TaskKind: String] = analysis.requestID == nil ? [:] : [.analysis: analyzing]
-        for kind in activeJobs.keys {
+        var steps: [TaskKind: String] = [:]
+        if analysis.requestID != nil, let running = analysisCompany, CompanyName.same(running, company) {
+            steps[.analysis] = analyzing
+        }
+        for (kind, job) in activeJobs where CompanyName.same(job.company, company) {
             let phase = workflow(kind).phase
             guard let step = DocumentWorkflow.progressLabel(phase) else { continue }
             if case .analyzing = phase { steps[.analysis] = analyzing }
@@ -157,10 +168,14 @@ final class DocumentController {
         return steps
     }
 
-    var failures: [TaskKind: String] {
+    func failures(for company: String?) -> [TaskKind: String] {
+        guard let company else { return [:] }
         var map: [TaskKind: String] = [:]
-        if case let .failed(reason, missing) = analysis.phase { map[.analysis] = Self.describe(reason, missing) }
-        for kind in activeJobs.keys {
+        if case let .failed(reason, missing) = analysis.phase, let failed = analysisCompany,
+           CompanyName.same(failed, company) {
+            map[.analysis] = Self.describe(reason, missing)
+        }
+        for (kind, job) in activeJobs where CompanyName.same(job.company, company) {
             if case let .failed(failure) = workflow(kind).phase {
                 map[taskKind(kind)] = Self.describe(failure.reason, failure.missing)
             }
