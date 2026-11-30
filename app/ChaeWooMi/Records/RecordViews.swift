@@ -55,6 +55,19 @@ struct RecordDetail: View {
     }
 }
 
+/// 외부 사이트 상세의 지원 완료 버튼. 자동 감지는 문구로만 찾아 놓칠 수 있다
+struct ExternalCompleteButton: View {
+    let records: RecordController
+    let company: String
+
+    var body: some View {
+        Button("지원 완료") { records.completeManually(company: company) }
+            .controlSize(.small)
+            .disabled(records.presenting)
+            .help("이 회사에 지원했다면 누르세요. 5초 안에 취소할 수 있습니다")
+    }
+}
+
 /// 지원 완료 카드 (HIS-017): 감지 → 5초 카운트다운(취소 / 기록) → 기록 중 → 12.0에서 확인한 결과
 struct ApplyCompleteCard: View {
     let records: RecordController
@@ -94,16 +107,10 @@ struct ApplyCompleteCard: View {
                 Button("기록") { records.recordNow() }.keyboardShortcut(.defaultAction)
             }
             .controlSize(.small)
-        case let .recording(_, company, _):
-            Text(company).font(.system(size: 13, weight: .semibold))
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("12.0에 기록 중")
-            }
-        case let .recorded(company, day):
-            Label("\(company) · \(ReapplyInfo.display(day)) 기록됨", systemImage: "checkmark.circle.fill")
+        case let .requested(company, day):
+            Label("\(company) · \(ReapplyInfo.display(day)) 기록 요청함", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(CardTheme.primary)
-            Button("닫기") { records.dismiss() }.controlSize(.small)
+            Text("기록이 실패하면 다시 알려 드립니다").foregroundStyle(.secondary)
         case let .failed(reason):
             Label(reason, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             HStack {

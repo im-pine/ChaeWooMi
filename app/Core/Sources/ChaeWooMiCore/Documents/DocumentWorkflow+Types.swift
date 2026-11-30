@@ -111,6 +111,8 @@ extension DocumentWorkflow {
         /// 같은 단계를 다시 요청. 분석 실패면 사용자 보완 글을 붙일 수 있다 (ANL-003)
         case retry(supplement: String?)
         case cancel
+        /// 사용자가 검토 모달을 닫음 (승인 · 보관 없이). 초안은 두고 문서 잠금을 푼다 — 다시 열면 `reopen`
+        case closeReview
     }
 
     /// 상태 기계가 앱에 시키는 일

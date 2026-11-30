@@ -1,6 +1,7 @@
 import {
   applyButtonCovering,
   completeOnPage,
+  completionSignal,
   RESCAN,
   readPage,
   WAIT_FOR_COMPANY_MS,
@@ -8,6 +9,8 @@ import {
 } from '@/lib/postingWatch';
 import { DEFAULT_CONFIG, configProblems, hostPatterns, type SiteConfig } from '@/lib/siteConfig';
 import { sameDocument } from '@/lib/tabPages';
+import { showLaunchDialog } from '@/lib/launchDialog';
+import { ASK_LAUNCH } from '@/lib/launchPrompt';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 
 async function currentConfig(): Promise<SiteConfig> {
@@ -15,8 +18,20 @@ async function currentConfig(): Promise<SiteConfig> {
   return configProblems(stored).length === 0 ? (stored as SiteConfig) : DEFAULT_CONFIG;
 }
 
-const report = (message: PageReport) =>
+/** 확장을 새로고침하면 열려 있던 탭의 이 스크립트는 끊긴다. 끊긴 뒤 보내면 그 자리에서 예외가 나므로 보내지 않는다 */
+const report = (message: PageReport) => {
+  if (!browser.runtime?.id) return;
   void browser.runtime.sendMessage(message).catch(() => undefined);
+};
+
+/** 맨 바깥 페이지. 다른 사이트 프레임에서는 읽을 수 없다 */
+function topPage() {
+  try {
+    return { doc: window.top!.document, url: window.top!.location.href };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 공고 페이지면 회사명 · 공고 원문을 읽어 background에 보낸다.
@@ -66,7 +81,7 @@ function watchCompletion(config: SiteConfig, ctx: ContentScriptContext) {
     pending = false;
     if (reported === location.href || !completeOnPage(document, location.href, config)) return;
     reported = location.href;
-    report({ kind: 'complete' });
+    report(completionSignal(location.href, topPage(), config));
   };
   const observer = new MutationObserver(() => {
     if (pending) return;
@@ -98,8 +113,15 @@ export default defineContentScript({
     watchApplyButton(config, ctx);
     watchCompletion(config, ctx);
     // "지원 이력 확인" 버튼: 다시 읽고 응답한다 (응답이 없으면 background가 이 스크립트를 다시 넣는다)
-    browser.runtime.onMessage.addListener((message: unknown) => {
-      if (message !== RESCAN || ctx.isInvalid) return undefined;
+    // 앱이 꺼져 있을 때 앱 실행 확인창 (background가 띄울지 정한다)
+    browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+      if (ctx.isInvalid) return undefined;
+      // 고른 답은 sendResponse로 돌려준다. Promise를 돌려주면 Chrome 버전에 따라 답이 비어 온다 (Chromium 131 실측)
+      if (message === ASK_LAUNCH) {
+        void showLaunchDialog(document).then(sendResponse);
+        return true;
+      }
+      if (message !== RESCAN) return undefined;
       scan(config, ctx);
       return Promise.resolve(true);
     });

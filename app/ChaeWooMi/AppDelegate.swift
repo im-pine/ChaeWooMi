@@ -10,7 +10,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var cards = CardStore(settings: settings)
     private(set) lazy var launcher = FloatingController(store: cards)
     private(set) lazy var documents = DocumentController(settings: settings, sessions: sessions, cards: cards)
-    private(set) lazy var records = RecordController(settings: settings, sessions: sessions, cards: cards)
+    private(set) lazy var applications = ApplicationsStore(settings: settings, sessions: sessions)
+    private(set) lazy var records = RecordController(
+        settings: settings, sessions: sessions, cards: cards, applications: applications
+    )
+    private(set) lazy var notFoundWindow = NotFoundWindowController(store: applications)
     private(set) lazy var settingsWindow = SettingsWindowController { [unowned self] in
         SettingsView(settings: settings, bridge: bridge, sessions: sessions)
     }
@@ -26,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sessions.onReply = { [unowned self] reply in
             documents.received(reply)
             records.received(reply)
+            applications.received(reply)
         }
         settings.onVaultPathChange = { [unowned self] in
             cards.reloadVault()
@@ -34,6 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bridge.onPage = { [unowned self] message in self.route(message) }
         launcher.show()
         bridge.start()
+        // 지원 검증: 조건이 맞으면 일괄 검증하고, 메일을 찾지 못한 지원이 있으면 알린다
+        applications.start(records: cards.loaded?.result.records ?? [])
+        records.startOverdueCheck()
+        notFoundWindow.showIfNeeded()
         // 볼트 경로가 없으면(첫 실행) 설정부터 연다
         if !settings.vaultPaths.problems.isEmpty { settingsWindow.show() }
         #if DEBUG
@@ -71,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case let .jobPage(page): cards.handle(.page(page))
         case .pageLeft: cards.handle(.pageLeft)
         case let .applyButton(covering): cards.applyButton(covering: covering)
-        case let .applyComplete(page): records.detected(page)
+        case let .applyComplete(complete): records.detected(complete)
         case .notPosting: cards.notPosting()
         case .hello: break
         }

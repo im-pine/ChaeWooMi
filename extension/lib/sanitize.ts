@@ -1,7 +1,10 @@
 import type { JobPageMessage } from './protocol';
 
-/** 공고를 식별하는 데 필요한 주소 쿼리만 남긴다. 나머지(세션 · 추적 · 토큰)는 지운다 */
-const ALLOWED_QUERY_KEYS = new Set(['rec_idx', 'gno', 'GI_No']);
+/**
+ * 공고를 식별하는 데 필요한 주소 쿼리만 남긴다. 나머지(세션 · 추적 · 토큰)는 지운다.
+ * 이름은 대소문자를 가리지 않는다 — 잡코리아 지원 완료 화면은 `gNo`로 온다 (실측: 방문 기록 13건 모두 공고 번호와 같음)
+ */
+export const POSTING_QUERY_KEYS = ['rec_idx', 'gno', 'gi_no'];
 
 const SENSITIVE_PATTERNS: RegExp[] = [
   /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g, // JWT
@@ -23,7 +26,30 @@ export function sanitizeUrl(raw: string): string {
   url.password = '';
   url.hash = '';
   for (const key of [...url.searchParams.keys()]) {
-    if (!ALLOWED_QUERY_KEYS.has(key)) url.searchParams.delete(key);
+    if (!POSTING_QUERY_KEYS.includes(key.toLowerCase())) url.searchParams.delete(key);
+  }
+  return url.toString();
+}
+
+/** 외부 사이트 주소에서 지울 쿼리 이름 (로그인 · 추적) */
+const SENSITIVE_QUERY = /token|session|auth|key|sig|secret|password|code|email|utm_|^ref|clid/i;
+const MAX_QUERY_VALUE = 64;
+
+/**
+ * 외부 사이트 주소: 공고 번호가 어떤 쿼리로 오는지 몰라 지정 사이트처럼 허용 목록으로 거를 수 없다.
+ * 로그인 · 추적 쿼리와 토큰처럼 긴 값만 지운다
+ */
+export function sanitizeExternalUrl(raw: string): string {
+  const url = new URL(raw);
+  url.username = '';
+  url.password = '';
+  url.hash = '';
+  for (const [key, value] of [...url.searchParams]) {
+    const unsafe =
+      SENSITIVE_QUERY.test(key) ||
+      value.length > MAX_QUERY_VALUE ||
+      redactSensitive(value) !== value;
+    if (unsafe) url.searchParams.delete(key);
   }
   return url.toString();
 }

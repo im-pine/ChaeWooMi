@@ -8,11 +8,30 @@ private func submission(_ day: CalendarDay = today) -> Submission {
     Submission(company: "가상전자(주)", role: "프론트엔드 개발자", platform: "원티드", submitted: day)
 }
 
-/// 기록 요청을 가짜 세션에 돌리고, 회신 전에 12.0을 다시 읽어 넣는다 (앱의 RecordController가 하는 일)
-private func run(_ effects: [RecordWorkflow.Effect], _ flow: inout RecordWorkflow, _ session: FakeSession) throws {
-    for case let .send(request, id) in effects {
+/// 기록 요청을 가짜 세션에 돌리고, 회신 전에 12.0을 다시 읽어 추적기에 넣는다 (앱의 RecordController가 하는 일)
+private func run(
+    _ effects: [RecordWorkflow.Effect], _ tracker: inout RecordTracker, _ session: FakeSession
+) throws -> [RecordTracker.Outcome] {
+    try effects.compactMap { effect in
+        guard case let .send(request, id) = effect else { return nil }
+        tracker.sent(id: id, request)
         let reply = try session.handle(request, id: id)
-        _ = flow.handle(.reply(reply, records: try session.records()), today: today)
+        return tracker.replied(reply, records: try session.records())
+    }
+}
+
+private func record(_ company: String) -> SessionRequest {
+    .record(company: company, role: "", platform: "사람인", submitted: today, url: "u")
+}
+
+private func row(_ company: String) -> ApplicationRecord {
+    ApplicationRecord(company: company, role: "", lastSubmitted: today, reapplyFrom: nil, status: "", note: "")
+}
+
+extension RecordTracker.Outcome {
+    var isRecorded: Bool {
+        if case .recorded = self { return true }
+        return false
     }
 }
 
@@ -58,12 +77,20 @@ struct RecordIntegrationTests {
         }
         let effects = flow.handle(.tick, today: today)
         #expect(effects == [.send(.record(
-            company: "가상전자(주)", role: "프론트엔드 개발자", platform: "원티드", submitted: today
+            company: "가상전자(주)", role: "프론트엔드 개발자", platform: "원티드", submitted: today, url: ""
         ), id: "r-1")])
-        try run(effects, &flow, session)
+        // 요청을 보내면 카드는 끝난다 (회신을 기다리지 않는다)
+        #expect(flow.phase == .requested(company: "가상전자(주)", submitted: today))
+        var tracker = RecordTracker()
+        let outcomes = try run(effects, &tracker, session)
 
         // 재조회: 기록이 보여야 성공, 재지원 주의 라벨도 새 날짜로 (HIS-013 · QA-049 · QA-052)
-        #expect(flow.phase == .recorded(company: "가상전자(주)", submitted: today))
+        #expect(outcomes.count == 1)
+        guard case let .recorded(sent) = outcomes.first else {
+            Issue.record("기록되지 않음")
+            return
+        }
+        #expect(sent.company == "가상전자(주)" && sent.submitted == today)
         guard case let .caution(_, after) = try lookup(session) else {
             Issue.record("재지원 주의가 아님")
             return
@@ -99,9 +126,14 @@ struct RecordIntegrationTests {
         var flow = RecordWorkflow(idPrefix: "r")
         let past = CalendarDay(year: 2026, month: 3, day: 2)!
 
-        try run(flow.handle(.confirm(submission(past), today: today), today: today), &flow, session)
+        var tracker = RecordTracker()
+        let outcomes = try run(flow.handle(.confirm(submission(past), today: today), today: today), &tracker, session)
 
-        #expect(flow.phase == .recorded(company: "가상전자(주)", submitted: past))
+        guard case let .recorded(sent) = outcomes.first else {
+            Issue.record("기록되지 않음")
+            return
+        }
+        #expect(sent.submitted == past)
         #expect(try session.records().first?.lastSubmitted == past)
     }
 
@@ -112,9 +144,14 @@ struct RecordIntegrationTests {
         session.skipsRecordWrite = true
         var flow = RecordWorkflow(idPrefix: "r")
 
-        try run(flow.handle(.confirm(submission(), today: today), today: today), &flow, session)
+        var tracker = RecordTracker()
+        let outcomes = try run(flow.handle(.confirm(submission(), today: today), today: today), &tracker, session)
 
-        #expect(flow.phase == .failed(reason: "세션은 완료라고 했지만 12.0에서 기록을 찾지 못했습니다"))
+        guard case let .failed(_, reason) = outcomes.first else {
+            Issue.record("실패가 아님")
+            return
+        }
+        #expect(reason == "세션은 완료라고 했지만 12.0에서 기록을 찾지 못했습니다")
     }
 
     @Test("세션이 실패를 알리면 그 사유로 실패")
@@ -124,36 +161,64 @@ struct RecordIntegrationTests {
         session.failing["지원 기록"] = ("12.0이 잠겨 있음", [])
         var flow = RecordWorkflow(idPrefix: "r")
 
-        try run(flow.handle(.confirm(submission(), today: today), today: today), &flow, session)
+        var tracker = RecordTracker()
+        let outcomes = try run(flow.handle(.confirm(submission(), today: today), today: today), &tracker, session)
 
-        #expect(flow.phase == .failed(reason: "12.0이 잠겨 있음"))
+        guard case let .failed(_, reason) = outcomes.first else {
+            Issue.record("실패가 아님")
+            return
+        }
+        #expect(reason == "12.0이 잠겨 있음")
     }
 }
 
 @Suite("지원 기록 상태 기계 · 제출 폼")
 struct RecordWorkflowTests {
-    @Test("회신보다 12.0 변경이 먼저 와도 반영을 확인하면 기록됨")
-    func rowBeforeReply() {
-        var flow = RecordWorkflow(idPrefix: "r")
-        _ = flow.handle(.confirm(submission(), today: today), today: today)
-        let row = ApplicationRecord(
-            company: "가상전자(주)", role: "", lastSubmitted: today, reapplyFrom: nil, status: "", note: ""
-        )
-        _ = flow.handle(.records([]), today: today)
-        #expect(flow.phase == .recording(requestID: "r-1", company: "가상전자(주)", submitted: today))
-        _ = flow.handle(.records([row]), today: today)
-        #expect(flow.phase == .recorded(company: "가상전자(주)", submitted: today))
-    }
-
-    @Test("기록 중에는 다시 요청하지 않고, 다른 요청의 회신은 무시한다")
-    func ignoresDuplicates() throws {
+    @Test("기록 요청을 보내면 회신을 기다리지 않고 바로 다음 지원 완료를 받는다 (1분에 3곳 지원 실측)")
+    func nextRightAfterRequest() {
         var flow = RecordWorkflow(idPrefix: "r")
         #expect(flow.handle(.confirm(submission(), today: today), today: today).count == 1)
-        #expect(flow.handle(.confirm(submission(), today: today), today: today).isEmpty)
-        #expect(flow.handle(.detected(submission()), today: today).isEmpty)
-        let other = try #require(SessionReply.parse("[채우미 회신] id=zzz 결과=실패\n사유: x"))
-        _ = flow.handle(.reply(other, records: []), today: today)
+        #expect(!flow.isBusy)
+        _ = flow.handle(.detected(submission()), today: today)
         #expect(flow.isBusy)
+    }
+
+    @Test("여러 기록이 동시에 회신을 기다려도 요청 id로 각자 판정하고, 모르는 회신은 무시한다")
+    func trackerKeepsRequestsApart() throws {
+        var tracker = RecordTracker()
+        tracker.sent(id: "r-1", record("가상전자(주)"))
+        tracker.sent(id: "r-2", record("가상물산(주)"))
+        let second = try #require(SessionReply.parse("[채우미 회신] id=r-2 결과=완료\n파일: 12.0.md"))
+        guard case let .recorded(sent) = tracker.replied(second, records: [row("가상물산(주)")]) else {
+            Issue.record("r-2가 기록되지 않음")
+            return
+        }
+        #expect(sent.company == "가상물산(주)")
+        let unknown = try #require(SessionReply.parse("[채우미 회신] id=zzz 결과=완료\n파일: x"))
+        #expect(tracker.replied(unknown, records: []) == nil)
+        guard case let .failed(_, reason) = tracker.refused(id: "r-1", reason: "세션 꺼짐") else {
+            Issue.record("r-1 실패가 아님")
+            return
+        }
+        #expect(reason == "세션 꺼짐")
+        #expect(tracker.waiting == 0)
+    }
+
+    @Test("회신을 빠뜨려도 12.0에 반영되면 기록됨, 회신도 반영도 없이 10분이 지나면 실패 (리뷰)")
+    func trackerWithoutReply() {
+        var tracker = RecordTracker()
+        let start = Date(timeIntervalSince1970: 0)
+        tracker.sent(id: "r-1", record("가상전자(주)"), at: start)
+        tracker.sent(id: "r-2", record("가상물산(주)"), at: start)
+        #expect(tracker.filesChanged(records: [row("가상전자(주)")]).map(\.isRecorded) == [true])
+        #expect(tracker.overdue(now: start.addingTimeInterval(9 * 60)).isEmpty)
+        let late = tracker.overdue(now: start.addingTimeInterval(10 * 60))
+        guard case let .failed(sent, _) = late.first else {
+            Issue.record("실패가 아님")
+            return
+        }
+        #expect(sent.company == "가상물산(주)")
+        #expect(tracker.waiting == 0)
     }
 
     @Test("제출일 기본값은 Asia/Seoul 기준 오늘: UTC로 전날 밤이어도 서울 날짜 (HIS-003 · QA-050)")

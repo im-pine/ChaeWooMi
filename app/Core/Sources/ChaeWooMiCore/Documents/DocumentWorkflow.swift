@@ -12,6 +12,8 @@ public struct DocumentWorkflow: Equatable, Sendable {
     private var baseline: Date?
     private var nextID: Int
     private let idPrefix: String
+    /// 수정 명령 처리 중에 모달을 닫음 → 결과가 와서 검토 단계로 돌아오면 잠금을 푼다
+    private var closeWhenSettled = false
 
     public init(idPrefix: String = UUID().uuidString.prefix(8).lowercased()) {
         self.idPrefix = idPrefix
@@ -25,6 +27,14 @@ public struct DocumentWorkflow: Equatable, Sendable {
     }
 
     public mutating func handle(_ event: Event) -> [Effect] {
+        let effects = dispatch(event)
+        // 모달을 닫은 뒤 수정 결과(성공 · 실패)가 와서 검토 단계로 돌아옴 → 이어 검토할 사람이 없으니 잠금을 푼다
+        guard closeWhenSettled, phase == .reviewing else { return effects }
+        closeWhenSettled = false
+        return effects + finish(.idle)
+    }
+
+    private mutating func dispatch(_ event: Event) -> [Effect] {
         switch event {
         case let .start(input, snapshot): return start(input, snapshot)
         case let .join(input, snapshot, analysisID): return join(input, snapshot, analysisID: analysisID)
@@ -36,13 +46,25 @@ public struct DocumentWorkflow: Equatable, Sendable {
         case .archive: return finish(.archived)
         case let .retry(supplement): return retry(supplement: supplement)
         case .cancel: return finish(.idle)
+        case .closeReview: return closeReview()
         }
+    }
+
+    /// 검토 중이면 바로 풀고, 세션이 수정 중이면 결과가 온 뒤에 푼다. 모달이 없는 단계(분석 · 초안 · PDF)는 그대로
+    private mutating func closeReview() -> [Effect] {
+        switch phase {
+        case .reviewing: return finish(.idle)
+        case .commanding: closeWhenSettled = true
+        default: break
+        }
+        return []
     }
 
     // MARK: - 단계별 처리
 
     private mutating func start(_ input: Input, _ snapshot: DocumentSnapshot) -> [Effect] {
         guard phase == .idle || isFinished else { return [] }
+        closeWhenSettled = false
         self.input = input
         self.snapshot = snapshot
         commands = []
@@ -55,6 +77,7 @@ public struct DocumentWorkflow: Equatable, Sendable {
     /// 그 요청의 회신 · 공고.md로 초안 요청에 넘어간다. 분석이 이미 있으면 바로 초안
     private mutating func join(_ input: Input, _ snapshot: DocumentSnapshot, analysisID: String) -> [Effect] {
         guard phase == .idle || isFinished else { return [] }
+        closeWhenSettled = false
         guard !snapshot.analysisDone else { return start(input, snapshot) }
         self.input = input
         self.snapshot = snapshot
@@ -66,6 +89,7 @@ public struct DocumentWorkflow: Equatable, Sendable {
 
     private mutating func reopen(_ input: Input, _ snapshot: DocumentSnapshot) -> [Effect] {
         guard phase == .idle || isFinished, let draft = snapshot.draft else { return [] }
+        closeWhenSettled = false
         self.input = input
         self.snapshot = snapshot
         commands = []
@@ -135,7 +159,8 @@ public struct DocumentWorkflow: Equatable, Sendable {
         baseline = snapshot?.draftModified
         phase = .commanding(requestID: id)
         let request = SessionRequest.edit(
-            company: input.company, kind: input.kind, draftPath: draft.path, command: text, userEdited: userEdited
+            company: input.company, kind: input.kind, draftPath: draft.path, command: text, userEdited: userEdited,
+            url: input.url
         )
         return [.send(request, id: id)]
     }
@@ -193,7 +218,7 @@ public struct DocumentWorkflow: Equatable, Sendable {
         baseline = snapshot?.pdfModified
         phase = .generatingPDF(requestID: id)
         let request = SessionRequest.pdf(
-            company: input.company, kind: input.kind, draftPath: draft.path, userEdited: userEdited
+            company: input.company, kind: input.kind, draftPath: draft.path, userEdited: userEdited, url: input.url
         )
         return [.send(request, id: id)]
     }

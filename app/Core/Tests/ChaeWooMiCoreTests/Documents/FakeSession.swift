@@ -74,20 +74,22 @@ final class FakeSession {
         case let .coverLetterDraft(company, _, _, questions, savePath):
             let answers = questions.map { "## \($0.text)\n답변" }.joined(separator: "\n")
             return try write(savePath ?? outputPath(company, "자기소개서", "md"), answers)
-        case let .edit(_, _, path, command, _):
+        case let .edit(_, _, path, command, _, _):
             let url = URL(fileURLWithPath: path)
             let edited = try String(contentsOf: url, encoding: .utf8) + "\n(수정: \(command))"
             try edited.write(to: url, atomically: true, encoding: .utf8)
             try touch(url)
             return path
-        case let .pdf(_, _, path, _):
+        case let .pdf(_, _, path, _, _):
             let pdf = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("pdf")
             try Data("%PDF-1.4".utf8).write(to: pdf)
             try touch(pdf)
             return pdf.path
-        case let .record(company, role, platform, submitted):
+        case let .record(company, role, platform, submitted, _):
             if !skipsRecordWrite { try recordRow(company, role, platform, submitted) }
             return "12 JobOpening/12.0 지원 현황.md"
+        case .verify:
+            return "12 JobOpening/12.0.1 전체 지원 이력.md"
         }
     }
 

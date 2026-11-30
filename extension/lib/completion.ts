@@ -33,3 +33,9 @@ export function isCompletePage(doc: Document, url: string, site: Site): boolean 
   const text = visibleText(doc);
   return site.completeTexts.some((phrase) => text.includes(compact(phrase)));
 }
+
+/** 문구 중 지금 화면에 보이는 것 */
+export function presentPhrases(doc: Document, phrases: string[]): string[] {
+  const text = visibleText(doc);
+  return phrases.filter((phrase) => text.includes(compact(phrase)));
+}

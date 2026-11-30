@@ -55,7 +55,14 @@ public struct CardModel: Equatable, Sendable {
             manualPinned = true
             lastQuery = nil
             content = .manual(lookup: nil)
-        case let .nameEntered(name):
+        case let .nameEntered(typed):
+            let forms = Self.legalNames(for: typed, on: page)
+            // 공고에 표기가 여럿이면 고르게 한다. 임의로 확정하지 않는다 (MAT-005)
+            if forms.count > 1 {
+                content = .choosing(CompanyMatcher.Choice(extracted: [typed], existing: forms))
+                return
+            }
+            let name = forms.first ?? typed
             if CompanyName(name).isUsable { lastQuery = [name] }
             content = Self.enteredContent(name, lookup: lookup, manual: manualPinned || page == nil)
         case let .chosen(name):
@@ -69,6 +76,12 @@ public struct CardModel: Equatable, Sendable {
             lastQuery = nil
             content = page == nil ? .hidden : .manual(lookup: nil)
         }
+    }
+
+    /// 외부 사이트 공고의 제목 · 원문에서 찾은 법인 표기
+    private static func legalNames(for name: String, on page: JobPage?) -> [String] {
+        guard let page, page.isExternal else { return [] }
+        return CompanyNameFinder.legalNames(for: name, in: "\(page.title ?? "")\n\(page.postingText ?? "")")
     }
 
     private mutating func recheck(lookup: ([String]) -> CompanyLookup) {

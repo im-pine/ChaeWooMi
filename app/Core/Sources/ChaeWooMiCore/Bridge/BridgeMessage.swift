@@ -9,8 +9,8 @@ public enum ExtensionToApp: Equatable, Sendable {
     case pageLeft
     /// 지원 버튼이 카드 자리를 가리는가 (APP-015)
     case applyButton(covering: Bool)
-    /// 지원 완료 화면 감지 (HIS-017). 가장 최근 공고의 사이트 · 주소 · 회사명 후보 · 제목 (공고 원문은 없음)
-    case applyComplete(JobPage)
+    /// 지원 완료 화면 감지 (HIS-017)
+    case applyComplete(ApplyComplete)
     /// 다시 읽기 요청을 받았지만 지금 탭이 지정 사이트 공고가 아님 → 새로고침을 건너뛰고 직접 입력으로
     case notPosting
 }
@@ -29,6 +29,48 @@ public struct JobPage: Codable, Equatable, Sendable {
         self.companies = companies
         self.title = title
         self.postingText = postingText
+    }
+
+    /// 외부 사이트(동기화로 읽음)인가. 사이트 값이 설정 id가 아니라 호스트 이름이다
+    public var isExternal: Bool { site.contains(".") }
+}
+
+/// 지원 완료 화면 감지. 공고 정보(원문 없음)와, 완료 화면이 그 공고의 것임을 확인했는지.
+public struct ApplyComplete: Equatable, Sendable {
+    public let page: JobPage
+    /// 완료 화면 주소의 공고 번호가 이 공고와 같음. 예전 확장이 보내 값이 없으면 false
+    public let verified: Bool
+
+    public init(page: JobPage, verified: Bool) {
+        self.page = page
+        self.verified = verified
+    }
+
+    /// 사람 확인 없이 기록해도 되는 회사. 완료 화면이 그 공고의 것이고 회사가 확정됐을 때만
+    public func autoRecordCompany(lookup: CompanyLookup) -> String? {
+        guard verified else { return nil }
+        switch lookup {
+        case let .caution(company, _), let .clear(company, _): return company
+        default: return nil
+        }
+    }
+}
+
+extension ApplyComplete: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case verified
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        page = try JobPage(from: decoder)
+        verified = try container.decodeIfPresent(Bool.self, forKey: .verified) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        try page.encode(to: encoder)
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(verified, forKey: .verified)
     }
 }
 
@@ -58,7 +100,7 @@ extension ExtensionToApp: Codable {
         case "applyButton":
             self = .applyButton(covering: try container.decode(Bool.self, forKey: .covering))
         case "applyComplete":
-            self = .applyComplete(try JobPage(from: decoder))
+            self = .applyComplete(try ApplyComplete(from: decoder))
         case "notPosting":
             self = .notPosting
         case let other:
@@ -80,9 +122,9 @@ extension ExtensionToApp: Codable {
         case let .applyButton(covering):
             try container.encode("applyButton", forKey: .type)
             try container.encode(covering, forKey: .covering)
-        case let .applyComplete(page):
+        case let .applyComplete(complete):
             try container.encode("applyComplete", forKey: .type)
-            try page.encode(to: encoder)
+            try complete.encode(to: encoder)
         case .notPosting:
             try container.encode("notPosting", forKey: .type)
         }

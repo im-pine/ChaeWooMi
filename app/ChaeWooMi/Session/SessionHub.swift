@@ -11,6 +11,8 @@ final class SessionHub {
     private(set) var checking = false
 
     private var relay: RelayClient?
+    /// 회신을 기다리는 요청의 기업 (요청 id별). 회신의 기업과 대조한다
+    private var sentCompanies: [String: String] = [:]
 
     func availability(of role: SessionRole, roster: SessionRoster) -> SessionAvailability? {
         guard let listed else { return nil }
@@ -43,9 +45,11 @@ final class SessionHub {
             return guidance
         case let .send(sessionName):
             do {
+                sentCompanies[id] = request.company
                 try await startedRelay().send(id: id, to: sessionName, text: request.text(id: id))
                 return nil
             } catch {
+                sentCompanies[id] = nil
                 return Self.describe(error)
             }
         }
@@ -76,9 +80,14 @@ final class SessionHub {
         Task { [weak self] in
             for await reply in client.replies {
                 guard let parsed = SessionReply.parse(reply.text) else { continue }
-                await MainActor.run { self?.onReply?(parsed) }
+                await MainActor.run { self?.deliver(parsed) }
             }
         }
+    }
+
+    private func deliver(_ reply: SessionReply) {
+        let expected = sentCompanies.removeValue(forKey: reply.id)
+        onReply?(expected.map { reply.checked(expectedCompany: $0) } ?? reply)
     }
 
     private enum HubError: Error {

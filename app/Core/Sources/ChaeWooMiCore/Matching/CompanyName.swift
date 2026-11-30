@@ -27,4 +27,10 @@ public struct CompanyName: Hashable, Sendable {
     static let legalMarks = ["(주)", "㈜", "( 주 )", "(유)", "㈲", "주식회사", "유한회사"]
 
     public var isUsable: Bool { !key.isEmpty }
+
+    /// 법인 표기 · 공백 차이를 빼고 같은 회사 이름인가
+    public static func same(_ lhs: String, _ rhs: String) -> Bool {
+        let key = normalize(lhs)
+        return !key.isEmpty && key == normalize(rhs)
+    }
 }
