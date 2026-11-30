@@ -55,6 +55,19 @@ struct RecordDetail: View {
     }
 }
 
+/// 외부 사이트 상세의 지원 완료 버튼. 자동 감지는 문구로만 찾아 놓칠 수 있다
+struct ExternalCompleteButton: View {
+    let records: RecordController
+    let company: String
+
+    var body: some View {
+        Button("지원 완료") { records.completeManually(company: company) }
+            .controlSize(.small)
+            .disabled(records.presenting)
+            .help("이 회사에 지원했다면 누르세요. 5초 안에 취소할 수 있습니다")
+    }
+}
+
 /// 지원 완료 카드 (HIS-017): 감지 → 5초 카운트다운(취소 / 기록) → 기록 중 → 12.0에서 확인한 결과
 struct ApplyCompleteCard: View {
     let records: RecordController

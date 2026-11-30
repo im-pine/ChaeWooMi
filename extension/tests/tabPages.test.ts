@@ -259,3 +259,59 @@ describe('공고 번호 읽기', () => {
     expect(postingKey(url)).toBe(key);
   });
 });
+
+const external: JobPageMessage = {
+  type: 'jobPage',
+  site: 'careers.example.com',
+  url: 'https://careers.example.com/jobs',
+  companies: ['가상전자'],
+};
+const raw = 'https://careers.example.com/jobs?id=1';
+
+describe('외부 사이트 동기화는 페이지를 떠나면 끊긴다', () => {
+  it('쿼리만 달라도 다른 페이지로 보고 끊는다, 해시만 다르면 유지한다', () => {
+    const tabs = new TabPages();
+    tabs.activate(1);
+    tabs.posting(1, external, raw);
+    expect(tabs.navigating(1, `${raw}#top`)).toBeNull();
+    expect(tabs.isExternal(1)).toBe(true);
+    expect(tabs.navigating(1, 'https://careers.example.com/jobs?id=2')).toEqual({
+      type: 'pageLeft',
+    });
+    expect(tabs.isExternal(1)).toBe(false);
+  });
+
+  it('다른 사이트로 가서 주소를 볼 수 없어도, 탭을 닫아도 끊긴다', () => {
+    const tabs = new TabPages();
+    tabs.activate(1);
+    tabs.posting(1, external, raw);
+    expect(tabs.navigating(1, undefined)).toEqual({ type: 'pageLeft' });
+    tabs.posting(1, external, raw);
+    tabs.closed(1);
+    expect(tabs.isExternal(1)).toBe(false);
+  });
+
+  it('다른 탭을 보고 돌아와도 유지한다', () => {
+    const tabs = new TabPages();
+    tabs.activate(1);
+    tabs.posting(1, external, raw);
+    tabs.activate(2);
+    expect(tabs.activate(1)).toEqual(external);
+    expect(tabs.isExternal(1)).toBe(true);
+  });
+});
+
+describe('외부 사이트 지원 완료', () => {
+  it('공고 번호가 같아 보여도 외부 사이트 완료는 자동 기록 대상이 아니다', () => {
+    const tabs = new TabPages();
+    const numbered = { ...external, url: 'https://careers.example.com/wd/5' };
+    tabs.posting(1, numbered, numbered.url);
+    const message = tabs.complete(1, undefined, {
+      kind: 'complete',
+      site: 'careers.example.com',
+      frameUrl: numbered.url,
+      page: numbered,
+    });
+    expect(message).toMatchObject({ companies: ['가상전자'], verified: false });
+  });
+});

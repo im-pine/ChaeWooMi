@@ -28,6 +28,29 @@ export function sanitizeUrl(raw: string): string {
   return url.toString();
 }
 
+/** 외부 사이트 주소에서 지울 쿼리 이름 (로그인 · 추적) */
+const SENSITIVE_QUERY = /token|session|auth|key|sig|secret|password|code|email|utm_|^ref|clid/i;
+const MAX_QUERY_VALUE = 64;
+
+/**
+ * 외부 사이트 주소: 공고 번호가 어떤 쿼리로 오는지 몰라 지정 사이트처럼 허용 목록으로 거를 수 없다.
+ * 로그인 · 추적 쿼리와 토큰처럼 긴 값만 지운다
+ */
+export function sanitizeExternalUrl(raw: string): string {
+  const url = new URL(raw);
+  url.username = '';
+  url.password = '';
+  url.hash = '';
+  for (const [key, value] of [...url.searchParams]) {
+    const unsafe =
+      SENSITIVE_QUERY.test(key) ||
+      value.length > MAX_QUERY_VALUE ||
+      redactSensitive(value) !== value;
+    if (unsafe) url.searchParams.delete(key);
+  }
+  return url.toString();
+}
+
 /** 글자에서 토큰 · 이메일 · 전화번호 모양을 가린다 */
 export function redactSensitive(text: string): string {
   return SENSITIVE_PATTERNS.reduce((result, pattern) => result.replace(pattern, '[제외]'), text);

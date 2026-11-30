@@ -6,7 +6,8 @@ import { sanitizeJobPage, sanitizeUrl } from './sanitize';
 import { domainSite, postingSite, type SiteConfig } from './siteConfig';
 
 /** 페이지를 한 번 읽은 결과 */
-export type PageRead = { kind: 'posting'; page: JobPageMessage } | { kind: 'left' };
+export type PageRead =
+  { kind: 'posting'; page: JobPageMessage; externalUrl?: string } | { kind: 'left' };
 
 /** 콘텐츠 스크립트가 background에 보내는 것 */
 export type PageReport = PageRead | { kind: 'applyButton'; covering: boolean } | CompletionSignal;

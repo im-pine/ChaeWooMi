@@ -76,7 +76,7 @@ public struct HistoryCheck: Equatable, Sendable {
     public mutating func notPosting() -> [Effect] {
         guard step == .rescanning || step == .reloading else { return [] }
         step = .idle
-        return [.manual(reason: "지정 사이트 공고 페이지가 아니라 회사명을 직접 입력합니다")]
+        return [.manual(reason: "지정 사이트 공고가 아닙니다. 확장 아이콘의 동기화로 이 페이지를 읽거나 회사명을 입력하세요")]
     }
 
     /// 이 단계의 기다림이 끝났는데 공고가 오지 않음 → 다음 단계

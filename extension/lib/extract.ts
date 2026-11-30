@@ -39,6 +39,26 @@ export function jsonLdCompanies(doc: Document): string[] {
   });
 }
 
+/** JobPosting JSON-LD의 설명 글 (HTML 태그를 뺀 글자). 없으면 null */
+export function jsonLdDescription(doc: Document): string | null {
+  for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(script.textContent ?? '');
+    } catch {
+      continue;
+    }
+    for (const posting of jobPostings(parsed)) {
+      if (typeof posting.description !== 'string') continue;
+      // 파싱만 하고 문서에 붙이지 않아 스크립트 · 이미지가 실행되지 않는다
+      const parsedHtml = new DOMParser().parseFromString(posting.description, 'text/html');
+      const text = clean(parsedHtml.body?.textContent);
+      if (text) return text;
+    }
+  }
+  return null;
+}
+
 /** 메타 태그 값에서 정규식 첫 묶음 */
 export function metaCompanies(doc: Document, rules: MetaRule[]): string[] {
   return rules.map((rule) => {

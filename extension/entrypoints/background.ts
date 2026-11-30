@@ -40,6 +40,12 @@ const saveTabs = () =>
 async function rescanActiveTab(post: (message: ExtensionToApp) => void, reload: boolean) {
   const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
   if (tab?.id === undefined) return;
+  // 동기화 중인 외부 사이트 탭은 그 스크립트가 다시 읽는다. 스크립트가 없으면(새로고침됨) 동기화를 다시 눌러야 한다
+  if (tabs.isExternal(tab.id)) {
+    const answered = await browser.tabs.sendMessage(tab.id, RESCAN).catch(() => false);
+    if (!answered) post({ type: 'notPosting' });
+    return;
+  }
   // 지정 사이트 공고 주소가 아니면 다시 읽기 · 새로고침이 소용없다 → 앱이 바로 직접 입력으로
   if (!tab.url || !postingSite(tab.url, await currentConfig())) {
     post({ type: 'notPosting' });
@@ -189,7 +195,7 @@ function handleReport(
 ) {
   const message =
     report.kind === 'posting'
-      ? tabs.posting(tabId, report.page)
+      ? tabs.posting(tabId, report.page, report.externalUrl)
       : report.kind === 'left'
         ? tabs.left(tabId)
         : report.kind === 'complete'
