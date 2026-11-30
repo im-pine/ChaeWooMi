@@ -39,7 +39,7 @@ struct DocumentWorkflowIntegrationTests {
         let edited = try String(contentsOf: draft, encoding: .utf8)
         #expect(edited.contains("사용자가 쓴 문장"))
         #expect(edited.contains("(수정: 요약을 줄여 주세요)"))
-        if case let .edit(_, _, _, _, userEdited) = session.received[2] { #expect(userEdited) }
+        if case let .edit(_, _, _, _, userEdited, _) = session.received[2] { #expect(userEdited) }
 
         // 승인 → PDF 생성 요청 → PDF가 초안보다 최신이면 완료 (DOC-025)
         try driver.send(.approve(userEdited: false))

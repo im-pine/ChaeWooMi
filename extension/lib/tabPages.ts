@@ -4,6 +4,7 @@ import type {
   ExtensionToApp,
   JobPageMessage,
 } from './protocol';
+import type { CompletionSignal } from './postingWatch';
 import { sanitizeUrl } from './sanitize';
 
 /**
@@ -22,23 +23,70 @@ export function sameDocument(a: string, b: string): boolean {
   }
 }
 
+/**
+ * 주소의 공고 번호 (사람인 `rec_idx` · 잡코리아 `GI_Read/번호` 또는 `GI_No` · 원티드 `wd/번호` 등). 없으면 null.
+ * 지원 완료 화면이 어느 공고의 것인지 대조하는 데 쓴다
+ */
+export function postingKey(raw: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  for (const key of ['rec_idx', 'gno', 'GI_No']) {
+    const value = url.searchParams.get(key);
+    if (value) return value;
+  }
+  return /\/(?:GI_Read|wd)\/(\d+)/.exec(url.pathname)?.[1] ?? null;
+}
+
+/** 지금 화면에 떠 있고 회사를 읽은 공고 */
+const shownPosting = (signal: CompletionSignal) =>
+  signal.page?.companies.length ? signal.page : undefined;
+
+/** `posting`이 없으면(어느 공고인지 모르거나 다른 공고) 회사를 채우지 않고 완료 화면 주소를 싣는다 */
+function completionMessage(
+  signal: CompletionSignal,
+  verified: boolean,
+  posting: JobPageMessage | undefined,
+): ApplyCompleteMessage {
+  const { site, url, companies, title } = posting ?? {
+    site: signal.site,
+    url: signal.frameUrl,
+    companies: [],
+    title: undefined,
+  };
+  return {
+    type: 'applyComplete',
+    site,
+    url,
+    companies,
+    ...(title ? { title } : {}),
+    verified,
+  };
+}
+
 /** service worker가 다시 시작돼도 이어 쓰도록 `storage.session`에 두는 모양 */
 export type TabPagesState = {
   pages: [number, JobPageMessage][];
   active: number | null;
-  latest: JobPageMessage | null;
+  lastPostings?: [number, JobPageMessage][];
+  completed?: string[];
 };
 
 export class TabPages {
   private pages = new Map<number, JobPageMessage>();
   private active: number | null = null;
-  /** 가장 최근에 본 공고 (어느 탭이든). 지원 완료 화면이 팝업 · 다른 주소로 떠도 그 공고로 기록한다 */
-  private latest: JobPageMessage | null = null;
+  /** 탭마다 마지막으로 본 공고. 완료 화면이 공고 주소가 아니어도(공고를 떠나도) 그 탭의 공고로 기록하도록 탭을 닫을 때까지 둔다 */
+  private lastPostings = new Map<number, JobPageMessage>();
+  /** 자동 기록으로 보낸 공고 주소. 프레임이 여럿이거나 완료 화면을 다시 열어도 한 공고는 한 번만 자동 기록한다 */
+  private completed = new Set<string>();
 
   /** 탭의 공고가 바뀜. 보고 있는 탭이면 앱에 보낼 메시지 */
   posting(tabId: number, page: JobPageMessage): ExtensionToApp | null {
     this.pages.set(tabId, page);
-    this.latest = page;
+    this.lastPostings.set(tabId, page);
     return tabId === this.active ? page : null;
   }
 
@@ -80,7 +128,12 @@ export class TabPages {
 
   /** 저장할 상태 */
   state(): TabPagesState {
-    return { pages: [...this.pages], active: this.active, latest: this.latest };
+    return {
+      pages: [...this.pages],
+      active: this.active,
+      lastPostings: [...this.lastPostings],
+      completed: [...this.completed],
+    };
   }
 
   /** 저장해 둔 상태로 되살린다 (service worker 재시작) */
@@ -89,19 +142,45 @@ export class TabPages {
     if (!state) return tabs;
     tabs.pages = new Map(state.pages);
     tabs.active = state.active;
-    tabs.latest = state.latest;
+    // 이전 버전이 저장한 상태에는 없다. 그때는 지금 열려 있는 공고로 시작한다
+    tabs.lastPostings = new Map(state.lastPostings ?? state.pages);
+    tabs.completed = new Set(state.completed);
     return tabs;
   }
 
-  /** 지원 완료 화면 감지 (HIS-017). 본 공고가 없으면 보내지 않는다 (회사를 모름) */
-  complete(): ApplyCompleteMessage | null {
-    if (!this.latest) return null;
-    const { site, url, companies, title } = this.latest;
-    return { type: 'applyComplete', site, url, companies, ...(title ? { title } : {}) };
+  /**
+   * 지원 완료 화면 감지 (HIS-017). 회사는 그 순간 화면에서 읽은 공고 → 그 탭의 공고 → 그 탭을 연 탭의 공고 순으로 찾는다.
+   * 완료 화면 주소의 공고 번호가 그 공고와 같을 때만 `verified`다. 앱은 그때만 자동으로 기록하고 나머지는 사람이 확인한다.
+   * 번호가 다르면 다른 공고에 지원한 것이므로(추천 목록 등) 회사를 채우지 않는다.
+   * 번호가 없으면 지금 화면에 떠 있는 공고만 채운다. 사람이 확인 폼에서 고칠 수 있다.
+   */
+  complete(tabId: number, openerTabId: number | undefined, signal: CompletionSignal) {
+    const source = this.completionSource(tabId, openerTabId, signal);
+    const frameKey = postingKey(signal.frameUrl);
+    const verified = !!source && frameKey !== null && frameKey === postingKey(source.url);
+    if (verified) {
+      if (this.completed.has(source.url)) return null;
+      this.completed.add(source.url);
+    }
+    // 번호로 확인되지 않으면 기억해 둔 공고로 채우지 않는다. 지금 화면에 떠 있는 공고만 확인 폼에 미리 넣는다
+    const shown = frameKey === null ? shownPosting(signal) : undefined;
+    return completionMessage(signal, verified, verified ? source : shown);
+  }
+
+  private completionSource(
+    tabId: number,
+    openerTabId: number | undefined,
+    signal: CompletionSignal,
+  ) {
+    if (signal.page && signal.page.companies.length > 0) return signal.page;
+    const own = this.lastPostings.get(tabId);
+    if (own) return own;
+    return openerTabId === undefined ? undefined : this.lastPostings.get(openerTabId);
   }
 
   /** 탭을 닫음 */
   closed(tabId: number): ExtensionToApp | null {
+    this.lastPostings.delete(tabId);
     return this.left(tabId);
   }
 }

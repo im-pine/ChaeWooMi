@@ -2,15 +2,25 @@ import { applyButtons, coversCardZone, isMainApplyButton } from './applyButton';
 import { isCompletePage } from './completion';
 import { extractPosting } from './extract';
 import type { JobPageMessage } from './protocol';
-import { sanitizeJobPage } from './sanitize';
+import { sanitizeJobPage, sanitizeUrl } from './sanitize';
 import { domainSite, postingSite, type SiteConfig } from './siteConfig';
 
 /** 페이지를 한 번 읽은 결과 */
 export type PageRead = { kind: 'posting'; page: JobPageMessage } | { kind: 'left' };
 
 /** 콘텐츠 스크립트가 background에 보내는 것 */
-export type PageReport =
-  PageRead | { kind: 'applyButton'; covering: boolean } | { kind: 'complete' };
+export type PageReport = PageRead | { kind: 'applyButton'; covering: boolean } | CompletionSignal;
+
+/**
+ * 지원 완료 화면을 본 순간의 기록. 어느 공고인지 background가 추측하지 않게 화면에서 바로 읽어 싣는다.
+ * `page`: 그때 맨 바깥 페이지가 공고면 그 공고 (다른 사이트 프레임에서는 읽을 수 없어 null)
+ */
+export type CompletionSignal = {
+  kind: 'complete';
+  site: string;
+  frameUrl: string;
+  page: JobPageMessage | null;
+};
 
 /** background → 콘텐츠 스크립트: 지금 페이지를 다시 읽어라 (카드의 "지원 이력 확인" 버튼) */
 export const RESCAN = 'chaewoomi-rescan';
@@ -56,4 +66,19 @@ export function applyButtonCovering(
 export function completeOnPage(doc: Document, url: string, config: SiteConfig): boolean {
   const site = domainSite(url, config);
   return site ? isCompletePage(doc, url, site) : false;
+}
+
+/** 지원 완료를 본 프레임의 기록을 만든다. `top`은 읽을 수 있을 때의 맨 바깥 페이지 */
+export function completionSignal(
+  frameUrl: string,
+  top: { doc: Document; url: string } | null,
+  config: SiteConfig,
+): CompletionSignal {
+  const read = top ? readPage(top.doc, top.url, config) : null;
+  return {
+    kind: 'complete',
+    site: domainSite(frameUrl, config)?.id ?? '',
+    frameUrl: sanitizeUrl(frameUrl),
+    page: read?.kind === 'posting' ? read.page : null,
+  };
 }

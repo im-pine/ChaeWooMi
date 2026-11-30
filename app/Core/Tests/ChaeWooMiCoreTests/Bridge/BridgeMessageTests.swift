@@ -30,12 +30,25 @@ struct BridgeMessageTests {
         #expect(apply == .applyButton(covering: true))
         #expect(try decoder.decode(ExtensionToApp.self, from: example("not-posting.json")) == .notPosting)
         let complete = try decoder.decode(ExtensionToApp.self, from: example("apply-complete.json"))
-        #expect(complete == .applyComplete(JobPage(
-            site: "wanted",
-            url: "https://www.wanted.co.kr/wd/300001",
-            companies: ["가상전자(주)"],
-            title: "[가상전자(주)] 프론트엔드 개발자"
+        #expect(complete == .applyComplete(ApplyComplete(
+            page: JobPage(
+                site: "wanted",
+                url: "https://www.wanted.co.kr/wd/300001",
+                companies: ["가상전자(주)"],
+                title: "[가상전자(주)] 프론트엔드 개발자"
+            ),
+            verified: true
         )))
+    }
+
+    @Test("예전 확장이 확인 값 없이 보낸 지원 완료는 확인되지 않은 것으로 읽는다")
+    func oldCompletionIsNotVerified() throws {
+        let json = #"{"type":"applyComplete","site":"wanted","url":"u","companies":["가상전자"]}"#
+        guard case let .applyComplete(complete) = try JSONDecoder().decode(ExtensionToApp.self, from: Data(json.utf8)) else {
+            Issue.record("지원 완료가 아님")
+            return
+        }
+        #expect(!complete.verified)
     }
 
     @Test("앱이 보내는 응답은 예시와 같은 JSON이다")

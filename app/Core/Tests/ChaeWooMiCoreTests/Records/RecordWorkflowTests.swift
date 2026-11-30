@@ -58,7 +58,7 @@ struct RecordIntegrationTests {
         }
         let effects = flow.handle(.tick, today: today)
         #expect(effects == [.send(.record(
-            company: "가상전자(주)", role: "프론트엔드 개발자", platform: "원티드", submitted: today
+            company: "가상전자(주)", role: "프론트엔드 개발자", platform: "원티드", submitted: today, url: ""
         ), id: "r-1")])
         try run(effects, &flow, session)
 

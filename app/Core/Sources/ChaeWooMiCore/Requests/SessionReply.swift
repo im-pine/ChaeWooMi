@@ -9,6 +9,8 @@ public struct SessionReply: Equatable, Sendable {
 
     public let id: String
     public let outcome: Outcome
+    /// 회신에 적힌 기업. 요청한 기업과 대조한다 (`checked`)
+    public let company: String?
     public let file: String?
     public let reason: String?
     /// 분석 · 작성에 없는 항목 (ANL-003 보완 안내)
@@ -37,6 +39,16 @@ public struct SessionReply: Equatable, Sendable {
 
     static let requestHeader = "[채우미 요청]"
 
+    /// 요청한 기업과 회신의 기업이 다르면 완료로 보지 않고 실패로 바꾼다. 회신에 기업이 없으면 그대로 둔다 (완료 판정은 볼트 파일로 한다)
+    public func checked(expectedCompany: String) -> SessionReply {
+        guard let company, CompanyName(company).key != CompanyName(expectedCompany).key else { return self }
+        return SessionReply(
+            id: id, outcome: .failed, company: company, file: file,
+            reason: "요청한 회사(\(expectedCompany))와 회신의 회사(\(company))가 다릅니다",
+            missing: missing, careerDBRequest: careerDBRequest
+        )
+    }
+
     /// 글 안 처음 나오는 `id=<요청 id>`
     private static func looseID(in text: String) -> String? {
         // 앞이 글자가 아닐 때만 (`uuid=…` 안의 `id=`를 잡지 않음)
@@ -51,6 +63,7 @@ public struct SessionReply: Equatable, Sendable {
         return SessionReply(
             id: id,
             outcome: completed ? .completed : .failed,
+            company: value("회사", in: plain),
             file: value("파일", in: plain),
             reason: value("사유", in: plain),
             missing: value("누락", in: plain).map(splitList) ?? [],
