@@ -181,8 +181,8 @@ final class CardStore {
         return TaskStateRule.state(
             kind,
             folders: company.flatMap(folders(for:)),
-            running: documents?.running ?? [:],
-            failures: documents?.failures ?? [:],
+            running: documents?.running(for: company) ?? [:],
+            failures: documents?.failures(for: company) ?? [:],
             unavailableReason: unavailableReason(company: company)
         )
     }
