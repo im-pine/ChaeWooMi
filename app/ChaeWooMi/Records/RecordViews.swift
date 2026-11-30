@@ -107,16 +107,10 @@ struct ApplyCompleteCard: View {
                 Button("기록") { records.recordNow() }.keyboardShortcut(.defaultAction)
             }
             .controlSize(.small)
-        case let .recording(_, company, _):
-            Text(company).font(.system(size: 13, weight: .semibold))
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("12.0에 기록 중")
-            }
-        case let .recorded(company, day):
-            Label("\(company) · \(ReapplyInfo.display(day)) 기록됨", systemImage: "checkmark.circle.fill")
+        case let .requested(company, day):
+            Label("\(company) · \(ReapplyInfo.display(day)) 기록 요청함", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(CardTheme.primary)
-            Button("닫기") { records.dismiss() }.controlSize(.small)
+            Text("기록이 실패하면 다시 알려 드립니다").foregroundStyle(.secondary)
         case let .failed(reason):
             Label(reason, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             HStack {

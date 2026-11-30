@@ -125,7 +125,7 @@ struct SessionRequestTests {
             company: "가상전자(주)", role: "프론트엔드", platform: "원티드", submitted: CalendarDay(year: 2026, month: 10, day: 7)!,
             url: "https://www.wanted.co.kr/wd/300001"
         ).text(id: "q5")
-        #expect(text.contains("제출일: 2026-10-07\n회신:"))
+        #expect(text.contains("제출일: 2026-10-07\n처리: 12.0 지원 현황만 바로 갱신"))
         #expect(text.contains("공고 주소: https://www.wanted.co.kr/wd/300001\n"))
     }
     @Test("모든 요청의 머리 줄 · 회사 항목 · 회신 형식에 그 요청의 기업이 있다")

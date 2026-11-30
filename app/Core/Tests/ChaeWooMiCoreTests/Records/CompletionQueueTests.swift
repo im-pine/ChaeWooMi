@@ -21,9 +21,8 @@ struct CompletionQueueTests {
         #expect(queue.next(presenting: false, phase: .idle) == nil)
     }
 
-    @Test("카운트다운 · 기록 중 · 실패 · 교정 폼에서는 뒤 지원을 버리지 않고 기다린다", arguments: [
+    @Test("카운트다운 · 실패 · 교정 폼에서는 뒤 지원을 버리지 않고 기다린다", arguments: [
         RecordWorkflow.Phase.countdown(remaining: 3, submission),
-        .recording(requestID: "rec-1", company: "가상전자", submitted: day),
         .failed(reason: "실패"),
         .idle,
     ])
@@ -34,12 +33,12 @@ struct CompletionQueueTests {
         #expect(queue.next(presenting: false, phase: .idle) == page("가상물산"))
     }
 
-    @Test("앞 지원이 기록되면 다음 지원을 먼저 온 순서대로 시작한다")
+    @Test("앞 지원의 기록 요청을 보내면 다음 지원을 먼저 온 순서대로 시작한다")
     func startsNextInOrderAfterRecorded() {
         var queue = CompletionQueue()
         queue.push(page("가상물산"))
         queue.push(page("가상건설사"))
-        let recorded = RecordWorkflow.Phase.recorded(company: "가상전자", submitted: day)
+        let recorded = RecordWorkflow.Phase.requested(company: "가상전자", submitted: day)
         #expect(queue.next(presenting: true, phase: recorded) == page("가상물산"))
         #expect(queue.next(presenting: true, phase: recorded) == page("가상건설사"))
     }
