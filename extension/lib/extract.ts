@@ -70,8 +70,9 @@ export function metaCompanies(doc: Document, rules: MetaRule[]): string[] {
   });
 }
 
-export function domCompanies(doc: Document, selectors: string[]): string[] {
-  return selectors.map((selector) => clean(doc.querySelector(selector)?.textContent));
+/** `root`: 문서 전체, 또는 한 페이지에 공고가 여럿일 때 그 공고의 구역 */
+export function domCompanies(root: ParentNode, selectors: string[]): string[] {
+  return selectors.map((selector) => clean(root.querySelector(selector)?.textContent));
 }
 
 /** 구조화 데이터 → 메타 → DOM 순으로 후보를 모은다. 빈 값 · 같은 글자는 한 번만 */
@@ -90,8 +91,11 @@ export function companyCandidates(doc: Document, site: Site): CompanyCandidate[]
   );
 }
 
-function frameText(doc: Document, selector: string): string {
-  const frame = doc.querySelector<HTMLIFrameElement>(selector);
+function frameText(root: ParentNode, selector: string): string {
+  return iframeText(root.querySelector<HTMLIFrameElement>(selector));
+}
+
+function iframeText(frame: HTMLIFrameElement | null | undefined): string {
   try {
     // 같은 사이트 iframe만 읽힌다. 다른 사이트면 contentDocument가 null이거나 예외
     return clean(frame?.contentDocument?.body?.textContent);
@@ -100,14 +104,41 @@ function frameText(doc: Document, selector: string): string {
   }
 }
 
-export function postingText(doc: Document, site: Site): string | null {
+export function postingText(
+  root: ParentNode,
+  site: Site,
+  frames: string[] = site.postingText.frames,
+): string | null {
   const parts = [
     ...site.postingText.selectors.map((selector) =>
-      clean(doc.querySelector(selector)?.textContent),
+      clean(root.querySelector(selector)?.textContent),
     ),
-    ...site.postingText.frames.map((selector) => frameText(doc, selector)),
+    ...frames.map((selector) => frameText(root, selector)),
   ].filter(Boolean);
   return parts.length > 0 ? parts.join('\n\n') : null;
+}
+
+/** 원문 iframe 선택자의 끝 번호를 떼어 같은 이름으로 시작하는 iframe을 고른다 (`#iframe_content_0` → 구역마다 번호가 다를 수 있다) */
+function framePrefixSelector(selector: string): string {
+  const match = /^(\w*)#([\w-]*?)\d+$/.exec(selector);
+  return match ? `${match[1]}[id^="${match[2]}"]` : selector;
+}
+
+const unique = (names: string[]) => [...new Set(names.filter(Boolean))];
+
+/**
+ * 한 페이지에 공고가 여럿 붙는 사이트(사람인 스크롤)의 한 공고 구역을 읽는다.
+ * 페이지 전체 값(JSON-LD · `og:title`)은 첫 주소의 공고라 쓰지 않고, 그 구역 안의 회사 · 원문만 쓴다
+ */
+export function extractSection(section: Element, site: Site, title: string | null): Extraction {
+  return {
+    candidates: unique(domCompanies(section, site.company.selectors)).map((name) => ({
+      name,
+      source: 'dom' as const,
+    })),
+    title: clean(title) || null,
+    postingText: postingText(section, site, site.postingText.frames.map(framePrefixSelector)),
+  };
 }
 
 export function extractPosting(doc: Document, site: Site): Extraction {
