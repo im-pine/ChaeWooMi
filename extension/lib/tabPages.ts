@@ -119,6 +119,7 @@ export type TabPagesState = {
   openedFrom?: [number, OpenedFrom][];
   completed?: string[];
   externalUrls?: [number, string][];
+  documentUrls?: [number, string][];
 };
 
 export class TabPages {
@@ -138,9 +139,21 @@ export class TabPages {
   private completed = new Set<string>();
   /** 동기화 중인 외부 사이트 탭의 전체 주소. 외부 공고 주소는 쿼리를 일부 지우므로 이동 판단은 원래 주소로 한다 */
   private externalUrls = new Map<number, string>();
+  /**
+   * 공고를 읽은 탭의 실제 문서 주소. 사람인 스크롤은 공고 번호를 구역 번호로 바꿔 보내므로,
+   * 탭 주소와 비교할 때는 이 주소를 쓴다 (`#seq`만 바뀔 때 카드를 비우지 않게)
+   */
+  private documentUrls = new Map<number, string>();
 
   /** 탭의 공고가 바뀜. 보고 있는 탭이면 앱에 보낼 메시지 */
-  posting(tabId: number, page: JobPageMessage, externalUrl?: string): ExtensionToApp | null {
+  posting(
+    tabId: number,
+    page: JobPageMessage,
+    externalUrl?: string,
+    documentUrl?: string,
+  ): ExtensionToApp | null {
+    if (documentUrl) this.documentUrls.set(tabId, documentUrl);
+    else this.documentUrls.delete(tabId);
     if (externalUrl) this.externalUrls.set(tabId, externalUrl);
     else this.externalUrls.delete(tabId);
     this.pages.set(tabId, page);
@@ -182,6 +195,7 @@ export class TabPages {
       this.pages.set(tabId, shown);
       return tabId === this.active ? shown : null;
     }
+    this.documentUrls.delete(tabId);
     const had = this.pages.delete(tabId);
     return tabId === this.active && had ? { type: 'pageLeft' } : null;
   }
@@ -222,11 +236,18 @@ export class TabPages {
     const external = this.externalUrls.get(tabId);
     if (external !== undefined)
       return url && sameExternalPage(external, url) ? null : this.left(tabId);
-    const page = this.pages.get(tabId);
-    if (page && url && sameDocument(page.url, url)) return null;
+    if (url && this.sameDocumentAsShown(tabId, url)) return null;
     // 지원 흐름 안에서 다음 화면으로(OnPass → OnPassResult): 카드를 지웠다 다시 띄우지 않는다
-    if (page && url && this.inApplyFlow(tabId, url)) return null;
+    if (url && this.pages.has(tabId) && this.inApplyFlow(tabId, url)) return null;
     return this.left(tabId);
+  }
+
+  /** 지금 카드의 공고와 같은 문서인가 (공고 주소 또는 읽은 탭의 문서 주소 기준) */
+  private sameDocumentAsShown(tabId: number, url: string): boolean {
+    const page = this.pages.get(tabId);
+    if (!page) return false;
+    const documentUrl = this.documentUrls.get(tabId);
+    return sameDocument(page.url, url) || (!!documentUrl && sameDocument(documentUrl, url));
   }
 
   private inApplyFlow(tabId: number, url: string): boolean {
@@ -260,6 +281,7 @@ export class TabPages {
       openedFrom: [...this.openedFrom],
       completed: [...this.completed],
       externalUrls: [...this.externalUrls],
+      documentUrls: [...this.documentUrls],
     };
   }
 
@@ -275,6 +297,7 @@ export class TabPages {
     tabs.openedFrom = new Map(state.openedFrom);
     tabs.completed = new Set(state.completed);
     tabs.externalUrls = new Map(state.externalUrls);
+    tabs.documentUrls = new Map(state.documentUrls);
     return tabs;
   }
 

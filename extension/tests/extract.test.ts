@@ -12,8 +12,7 @@ import { DEFAULT_CONFIG } from '@/lib/siteConfig';
 const parse = (html: string) => new DOMParser().parseFromString(html, 'text/html');
 const site = (id: string) => DEFAULT_CONFIG.sites.find((candidate) => candidate.id === id)!;
 
-const SARAMIN_URL =
-  'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=12345678&utm_source=mail';
+const SARAMIN_URL = 'https://www.saramin.co.kr/zf_user/jobs/view?rec_idx=12345678&utm_source=mail';
 const JOBKOREA_URL = 'https://www.jobkorea.co.kr/Recruit/GI_Read/40000001';
 const WANTED_URL = 'https://www.wanted.co.kr/wd/300001';
 
@@ -61,9 +60,7 @@ describe('보낼 공고 메시지', () => {
   it('공고 주소면 거른 공고 정보: 추적 쿼리 · 이메일 · 토큰은 빠진다 (SEC-002)', () => {
     const read = readPage(parse(saramin), SARAMIN_URL, DEFAULT_CONFIG);
     if (read.kind !== 'posting') throw new Error('공고로 보지 않음');
-    expect(read.page.url).toBe(
-      'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=12345678',
-    );
+    expect(read.page.url).toBe('https://www.saramin.co.kr/zf_user/jobs/view?rec_idx=12345678');
     expect(read.page.companies).toEqual(['가상전자(주)']);
     expect(read.page.postingText).not.toContain('recruit@example.com');
     expect(JSON.stringify(read.page)).not.toContain('eyJhbGci');

@@ -201,7 +201,7 @@ function handleReport(
 ) {
   const message =
     report.kind === 'posting'
-      ? tabs.posting(tabId, report.page, report.externalUrl)
+      ? tabs.posting(tabId, report.page, report.externalUrl, report.documentUrl)
       : report.kind === 'left'
         ? tabs.left(tabId, where.url, where.site)
         : report.kind === 'complete'

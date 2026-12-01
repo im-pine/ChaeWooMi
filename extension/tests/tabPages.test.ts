@@ -463,3 +463,25 @@ describe('지원 탭의 연 공고는 지원 흐름 안에서만 보인다 (리�
     expect(postingKey('https://www.saramin.co.kr/x?GI_No=1&rec_idx=2')).toBe('2');
   });
 });
+
+describe('사람인 스크롤: 공고 번호가 주소와 달라도 같은 문서면 카드를 비우지 않는다', () => {
+  const doc = 'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=100&view_type=list#seq=1';
+  const section: JobPageMessage = {
+    type: 'jobPage',
+    site: 'saramin',
+    url: 'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=202',
+    companies: ['가상물산(주)'],
+  };
+
+  it('#seq만 바뀌면 그대로, 다른 공고 주소로 가면 비운다', () => {
+    const tabs = new TabPages();
+    tabs.activate(1);
+    tabs.posting(1, section, undefined, doc);
+    expect(tabs.navigating(1, doc.replace('seq=1', 'seq=2'))).toBeNull();
+    expect(
+      tabs.navigating(1, 'https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=300'),
+    ).toEqual({
+      type: 'pageLeft',
+    });
+  });
+});

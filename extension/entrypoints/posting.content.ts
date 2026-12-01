@@ -3,12 +3,14 @@ import {
   completeOnPage,
   completionSignal,
   RESCAN,
+  isReadyToReport,
   readPage,
   WAIT_FOR_COMPANY_MS,
   type PageReport,
 } from '@/lib/postingWatch';
 import { DEFAULT_CONFIG, configProblems, hostPatterns, type SiteConfig } from '@/lib/siteConfig';
 import { sameDocument } from '@/lib/tabPages';
+import { seqOf } from '@/lib/postingSections';
 import { showLaunchDialog } from '@/lib/launchDialog';
 import { ASK_LAUNCH } from '@/lib/launchPrompt';
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
@@ -37,24 +39,45 @@ function topPage() {
  * 공고 페이지면 회사명 · 공고 원문을 읽어 background에 보낸다.
  * 회사명이 아직 없으면(본문을 나중에 불러오는 사이트) DOM 변화를 보며 최대 5초 기다린다. 폴링하지 않는다.
  */
-function scan(config: SiteConfig, ctx: ContentScriptContext) {
-  const first = readPage(document, location.href, config);
-  if (first.kind === 'left' || first.page.companies.length > 0) {
+/** 진행 중인 읽기의 감시. 새 읽기가 시작되면 끊는다 (스크롤로 순번이 빠르게 바뀌어도 하나만 돈다) */
+let pendingScan: { observer: MutationObserver; timer: number } | null = null;
+
+function stopPendingScan() {
+  if (!pendingScan) return;
+  pendingScan.observer.disconnect();
+  clearTimeout(pendingScan.timer);
+  pendingScan = null;
+}
+
+/**
+ * `url`: 읽을 주소. 주소 변경 이벤트는 주소가 바뀌기 직전에 오므로 그 이벤트의 새 주소를 넘긴다 (실측: 한 순번씩 늦게 읽음).
+ * 회사를 아직 못 읽었으면 DOM 변화를 보며 최대 5초 기다린다. 폴링하지 않는다
+ */
+function scan(config: SiteConfig, ctx: ContentScriptContext, url?: string) {
+  stopPendingScan();
+  const at = url ?? location.href;
+  const read = () => readPage(document, at, config);
+  const first = read();
+  if (isReadyToReport(first, document, at)) {
     report(first);
     return;
   }
   const observer = new MutationObserver(() => {
-    const next = readPage(document, location.href, config);
-    if (next.kind === 'posting' && next.page.companies.length > 0) {
-      observer.disconnect();
-      report(next);
-    }
+    const next = read();
+    if (!isReadyToReport(next, document, at)) return;
+    stopPendingScan();
+    report(next);
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
-  ctx.setTimeout(() => {
-    observer.disconnect();
-    report(readPage(document, location.href, config));
+  // 끝내 구역이 붙지 않으면(구조가 바뀐 경우) 예전처럼 문서 전체를 읽어 보낸다
+  const timer = ctx.setTimeout(() => {
+    stopPendingScan();
+    const last = read();
+    report(
+      isReadyToReport(last, document, at) ? last : readPage(document, at, config, { kind: 'none' }),
+    );
   }, WAIT_FOR_COMPANY_MS);
+  pendingScan = { observer, timer };
 }
 
 /** 스크롤 · 크기 변화 때 지원 버튼이 카드 자리를 가리는지 알린다 (바뀔 때만) */
@@ -127,10 +150,14 @@ export default defineContentScript({
     });
     // SPA 주소 변경(원티드 등): 이전 회사 결과를 비우고 다시 읽는다 (WEB-015)
     ctx.addEventListener(window, 'wxt:locationchange', ({ newUrl, oldUrl }) => {
-      // 해시만 바뀌면 같은 공고 (사람인 `#seq=0`) — 비우고 다시 읽지 않는다
-      if (sameDocument(newUrl.href, oldUrl.href)) return;
+      if (sameDocument(newUrl.href, oldUrl.href)) {
+        // 같은 문서 안 다음 공고(사람인 스크롤 `#seq=1` → `#seq=2`): 비우지 않고 지금 공고로 다시 읽는다.
+        // 처음 붙는 `#seq=0` 등 순번이 그대로면 같은 공고
+        if (seqOf(newUrl.href) !== seqOf(oldUrl.href)) scan(config, ctx, newUrl.href);
+        return;
+      }
       report({ kind: 'left' });
-      scan(config, ctx);
+      scan(config, ctx, newUrl.href);
     });
   },
 });
