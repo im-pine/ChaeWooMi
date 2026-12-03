@@ -77,7 +77,7 @@ public enum SessionRequest: Equatable, Sendable {
             ["회사: \(company)", "공고 주소: \(url)", "문항:"] + questions.enumerated().map { $1.line(number: $0 + 1) }
         case let .edit(company, _, path, command, edited, url):
             ["회사: \(company)", "공고 주소: \(url)", "초안: \(path)", RequestText.edited(edited)]
-                + RequestText.command(command)
+                + RequestText.command(command) + [RequestText.answerRule]
         case let .pdf(company, _, path, edited, url):
             ["회사: \(company)", "공고 주소: \(url)", "초안: \(path)", RequestText.edited(edited)]
         case let .record(company, role, platform, submitted, url):
@@ -218,6 +218,10 @@ enum RequestText {
     static func edited(_ edited: Bool) -> String {
         "사용자 직접 수정: \(edited ? "있음" : "없음")"
     }
+
+    /// 채팅 답 규칙 (사용자 요청 2026-12-03: 지시는 파일만, 질문 · 후보 요청은 채팅으로 답)
+    static let answerRule =
+        "답변: 초안을 고치라는 지시면 답변 없이 초안만 고친다. 질문하거나 후보 · 의견을 요청하면 회신 맨 끝에 `답변:` 줄을 쓰고 그 아래에 답한다. 답만 필요하면 초안은 고치지 않는다"
 
     /// 수정 명령. 한 줄이면 `수정 명령: …`, 여러 줄(Shift+Enter)이면 줄을 살려 두 칸 들여 쓴다 —
     /// 들여 쓴 줄은 `회신:` · `[채우미 회신]` 같은 줄로 읽히지 않는다

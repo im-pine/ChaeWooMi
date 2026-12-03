@@ -120,6 +120,10 @@ public struct DocumentWorkflow: Equatable, Sendable {
     }
 
     private mutating func replied(_ reply: SessionReply) -> [Effect] {
+        // 답변은 그 명령에 붙인다. 초안 변경이 회신보다 먼저 와서 명령이 이미 끝났어도 같다
+        if let answer = reply.answer, let index = commands.firstIndex(where: { $0.id == reply.id }) {
+            commands[index].answer = answer
+        }
         guard let id = currentRequestID, reply.id == id else { return careerEffect(reply) }
         var effects = careerEffect(reply)
         switch (phase, reply.outcome) {
@@ -129,6 +133,13 @@ public struct DocumentWorkflow: Equatable, Sendable {
             phase = .reviewing
         case (_, .failed):
             effects += fail(reply.reason ?? "세션이 실패를 알림", missing: reply.missing)
+        case (.commanding, .completed) where reply.answer != nil:
+            // 질문 · 후보 요청: 답이 왔으면 초안이 그대로여도 완료다. 초안도 바뀌었으면 함께 반영한다
+            if let snapshot { effects += filesChanged(snapshot) }
+            if case .commanding = phase {
+                mark(id, .completed)
+                phase = .reviewing
+            }
         case (.analyzing, .completed) where snapshot?.postingExists == true:
             // 분석 완료 회신 + 공고.md가 있으면 헤딩 이름에 기대지 않고 초안 요청으로 (실제 세션은 `## 2. 공고 해석` 등으로 씀)
             effects += requestDraft()
