@@ -72,3 +72,14 @@ struct CompanyNameFinderTests {
         #expect(name == "가상전자")
     }
 }
+
+@Suite("카드 첫 글자: 법인 표기를 건너뛴다 (스크린샷에서 \"(\"가 보임)")
+struct CompanyInitialTests {
+    @Test("법인 표기 · 기호를 건너뛰고 첫 글자를 보인다", arguments: [
+        ("(주)가상테크", "가"), ("㈜ 가상테크", "가"), ("주식회사 가상테크", "가"), ("가상테크(주)", "가"),
+        ("vcorp", "V"), ("[가상]테크", "가"), ("(주)", "?"), ("", "?")
+    ])
+    func initial(name: String, expected: String) {
+        #expect(CompanyName(name).initial == expected)
+    }
+}
