@@ -45,6 +45,12 @@ struct ReviewChatAnswerTests {
         #expect(plain.answer == nil)
     }
 
+    @Test("답변: 줄이 여럿이면 마지막 것부터 답으로 본다 (리뷰봇 #72)")
+    func lastAnswerLine() throws {
+        let reply = try #require(SessionReply.parse("[채우미 회신] id=t-2 결과=완료\n답변: 앞 줄\n중간\n답변: 진짜 답"))
+        #expect(reply.answer == "진짜 답")
+    }
+
     @Test("답만 온 명령은 초안이 그대로여도 실패가 아니라 완료이고, 답이 그 명령에 붙는다")
     func answerWithoutDraftChange() throws {
         var flow = commanding("요약 제목 후보를 세 개 보내 줘")

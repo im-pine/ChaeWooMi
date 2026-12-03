@@ -96,9 +96,10 @@ public struct SessionReply: Equatable, Sendable {
             .map { String($0.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces) }
     }
 
-    /// `답변:` 줄의 나머지와 그 아래 모든 줄. 비면 nil
+    /// **마지막** `답변:` 줄의 나머지와 그 아래 모든 줄. 비면 nil.
+    /// 규칙상 답변은 회신 맨 끝이라, 본문 중간의 "답변:"으로 시작하는 줄은 답으로 잡지 않는다 (리뷰봇 #72)
     private static func answerBlock(_ lines: ArraySlice<String>) -> String? {
-        guard let start = lines.firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("답변:") })
+        guard let start = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("답변:") })
         else { return nil }
         let first = lines[start].trimmingCharacters(in: .whitespaces).dropFirst(3)
         let text = ([String(first)] + lines[(start + 1)...]).joined(separator: "\n")
