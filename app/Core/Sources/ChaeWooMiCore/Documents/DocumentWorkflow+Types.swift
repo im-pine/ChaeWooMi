@@ -64,6 +64,8 @@ extension DocumentWorkflow {
         public let id: String
         public let text: String
         public internal(set) var status: DocumentCommandStatus
+        /// 세션이 채팅으로 돌려준 답 (질문 · 후보 요청일 때만). 지시만 이행한 명령은 nil
+        public internal(set) var answer: String?
     }
 
     /// 사용자가 시작할 때 주는 것

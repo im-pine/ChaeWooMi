@@ -132,21 +132,32 @@ private struct CommandPane: View {
     }
 }
 
+/// 내가 보낸 명령과, 세션이 채팅으로 돌려준 답 (질문 · 후보 요청일 때만)
 private struct CommandRow: View {
     let command: DocumentWorkflow.Command
 
     var body: some View {
-        HStack(alignment: .top) {
-            Text(command.text).frame(maxWidth: .infinity, alignment: .leading)
-            switch command.status {
-            case .running: ProgressView().controlSize(.small).help("처리 중")
-            case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(CardTheme.primary).help("완료")
-            case let .failed(reason):
-                Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).help(reason)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                Text(command.text).frame(maxWidth: .infinity, alignment: .leading)
+                switch command.status {
+                case .running: ProgressView().controlSize(.small).help("처리 중")
+                case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(CardTheme.primary).help("완료")
+                case let .failed(reason):
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).help(reason)
+                }
+            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
+            if let answer = command.answer {
+                Text(answer)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 8).stroke(CardTheme.border))
+                    .accessibilityLabel("세션 답변: \(answer)")
             }
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
     }
 }
 

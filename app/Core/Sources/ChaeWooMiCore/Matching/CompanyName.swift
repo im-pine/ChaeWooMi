@@ -28,6 +28,15 @@ public struct CompanyName: Hashable, Sendable {
 
     public var isUsable: Bool { !key.isEmpty }
 
+    /// 카드에 보일 첫 글자: 법인 표기(`(주)` · `주식회사` 등) · 기호를 건너뛴 첫 글자 · 숫자. 없으면 `?`
+    public var initial: String {
+        var text = original.precomposedStringWithCanonicalMapping
+        for mark in Self.legalMarks {
+            text = text.replacingOccurrences(of: mark, with: "")
+        }
+        return text.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "?"
+    }
+
     /// 법인 표기 · 공백 차이를 빼고 같은 회사 이름인가
     public static func same(_ lhs: String, _ rhs: String) -> Bool {
         let key = normalize(lhs)

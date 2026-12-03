@@ -1,3 +1,4 @@
+import ChaeWooMiCore
 import SwiftUI
 
 /// 카드 머리: 회사 첫 글자 · 회사명 · 출처(사이트) · 펼치기
@@ -8,7 +9,7 @@ struct CompanyHeader: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(String(company.first ?? "?"))
+            Text(CompanyName(company).initial)
                 .font(.system(size: 12, weight: .semibold))
                 .frame(width: 24, height: 24)
                 .background(RoundedRectangle(cornerRadius: 6).fill(CardTheme.primarySoft))
