@@ -17,6 +17,8 @@ public struct SessionReply: Equatable, Sendable {
     public let missing: [String]
     /// 지원 검증 회신의 항목별 결과 (`확인:` · `메일 없음:` 줄)
     public let verifications: [VerificationResult]
+    /// 채팅 답: 회신의 `답변:` 줄부터 끝(또는 CAREER-DB 블록 앞)까지. 질문 · 후보 요청에 답할 때만 온다
+    public let answer: String?
     /// 회신 아래 붙은 `[CAREER-DB 반영 요청]` 블록 (DOC-031). 채우미는 복사 카드로만 보인다
     public let careerDBRequest: String?
 
@@ -47,7 +49,7 @@ public struct SessionReply: Equatable, Sendable {
         return SessionReply(
             id: id, outcome: .failed, company: company, file: file,
             reason: "요청한 회사(\(expectedCompany))와 회신의 회사(\(company))가 다릅니다",
-            missing: missing, verifications: verifications, careerDBRequest: careerDBRequest
+            missing: missing, verifications: verifications, answer: answer, careerDBRequest: careerDBRequest
         )
     }
 
@@ -70,6 +72,7 @@ public struct SessionReply: Equatable, Sendable {
             reason: value("사유", in: plain),
             missing: value("누락", in: plain).map(splitList) ?? [],
             verifications: verificationLines(plain),
+            answer: answerBlock(plain),
             careerDBRequest: careerStart.map {
                 body[$0...].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             }
@@ -91,6 +94,17 @@ public struct SessionReply: Equatable, Sendable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.hasPrefix("\(key):") }
             .map { String($0.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// **마지막** `답변:` 줄의 나머지와 그 아래 모든 줄. 비면 nil.
+    /// 규칙상 답변은 회신 맨 끝이라, 본문 중간의 "답변:"으로 시작하는 줄은 답으로 잡지 않는다 (리뷰봇 #72)
+    private static func answerBlock(_ lines: ArraySlice<String>) -> String? {
+        guard let start = lines.lastIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("답변:") })
+        else { return nil }
+        let first = lines[start].trimmingCharacters(in: .whitespaces).dropFirst(3)
+        let text = ([String(first)] + lines[(start + 1)...]).joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     /// `확인: 회사 | 2026-11-30 | 공고 주소` · `메일 없음: 회사 | 2026-11-30 | 공고 주소` (주소는 없어도 된다)
