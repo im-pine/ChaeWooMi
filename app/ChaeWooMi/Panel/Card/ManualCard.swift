@@ -60,6 +60,8 @@ struct ChooserCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("어느 회사인가요?").font(.system(size: 14, weight: .semibold))
             Text(choice.extracted.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
+            // 공고의 회사명 그대로도 고를 수 있게 맨 위에 둔다 (실측: 비슷한 회사만 있어 직접 입력해야 했다)
+            ForEach(extractedOptions, id: \.self) { company in candidate(company, note: "공고의 회사명") }
             ForEach(choice.existing, id: \.self) { company in candidate(company) }
             newCompany
             HStack {
@@ -74,6 +76,15 @@ struct ChooserCard: View {
         .onAppear { newName = choice.extracted.first ?? "" }
     }
 
+    /// 12.0 후보와 같은 이름은 빼고 공고의 회사명만
+    private var extractedOptions: [String] {
+        var seen = Set(choice.existing.map { CompanyName($0).key })
+        return choice.extracted.filter { name in
+            let key = CompanyName(name).key
+            return !key.isEmpty && seen.insert(key).inserted
+        }
+    }
+
     private var chosenName: String? {
         addingNew ? (CompanyName(newName).isUsable ? newName : nil) : selected
     }
@@ -82,7 +93,7 @@ struct ChooserCard: View {
         if let chosenName { store.handle(.chosen(chosenName)) }
     }
 
-    private func candidate(_ company: String) -> some View {
+    private func candidate(_ company: String, note: String? = nil) -> some View {
         Button {
             selected = company
             addingNew = false
@@ -91,7 +102,9 @@ struct ChooserCard: View {
                 Image(systemName: selected == company && !addingNew ? "largecircle.fill.circle" : "circle")
                 VStack(alignment: .leading) {
                     Text(company).font(.system(size: 12, weight: .medium))
-                    if let day = store.latestSubmitted(company) {
+                    if let note {
+                        Text("\(note) · 기록 없음").font(.system(size: 10)).foregroundStyle(.secondary)
+                    } else if let day = store.latestSubmitted(company) {
                         Text("최근 지원 \(ReapplyInfo.display(day))").font(.system(size: 10)).foregroundStyle(.secondary)
                     }
                 }

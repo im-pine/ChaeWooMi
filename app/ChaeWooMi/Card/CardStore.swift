@@ -48,6 +48,7 @@ final class CardStore {
 
     func start() {
         reloadVault()
+        model.restoreConfirmed(ConfirmedCompaniesFile.load())
     }
 
     func handle(_ event: CardModel.Event) {
@@ -58,7 +59,9 @@ final class CardStore {
             historyTimer?.cancel()
         }
         if case .pageLeft = event { resetView() }
+        let confirmedBefore = model.confirmedByPosting
         model.handle(event, lookup: lookup)
+        if model.confirmedByPosting != confirmedBefore { ConfirmedCompaniesFile.save(model.confirmedList) }
     }
 
     /// "지원 이력 확인" 버튼: 접힌 카드는 펼치고, 카드가 없으면 단계적으로 다시 받아 온다 (Core `HistoryCheck`).

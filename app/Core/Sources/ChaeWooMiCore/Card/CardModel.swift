@@ -34,6 +34,44 @@ public struct CardModel: Equatable, Sendable {
     public private(set) var manualPinned = false
     /// 마지막으로 조회한 회사명 (다시 조회용)
     public private(set) var lastQuery: [String]?
+    /// 마지막 조회가 사용자가 고르거나 입력해 확정한 이름인가 (다시 조회해도 선택 창을 띄우지 않는다)
+    private var lastQueryConfirmed = false
+    /// 공고 주소(해시 뺀)별로 사용자가 확정한 회사. 같은 공고를 다시 보거나 지원 완료를 기록할 때 다시 묻지 않는다
+    public private(set) var confirmedByPosting: [String: String] = [:]
+    /// 기억한 순서 (오래된 것부터 잊는다)
+    private var confirmedOrder: [String] = []
+    public static let maxConfirmed = 500
+
+    /// 이 공고에서 사용자가 확정한 회사
+    public func confirmedCompany(forPosting url: String) -> String? {
+        confirmedByPosting[Self.postingKey(url)]
+    }
+
+    /// 저장해 둔 공고별 확정 회사로 시작한다 (앱을 다시 켜도 같은 공고는 다시 묻지 않는다). 쓸 수 없는 이름은 버린다
+    public mutating func restoreConfirmed(_ saved: [(posting: String, company: String)]) {
+        for (posting, company) in saved { setConfirmed(company, forPosting: posting) }
+    }
+
+    /// 저장할 순서 그대로의 목록
+    public var confirmedList: [(posting: String, company: String)] {
+        confirmedOrder.compactMap { key in confirmedByPosting[key].map { (key, $0) } }
+    }
+
+    /// 같은 공고인지는 해시를 뺀 주소로 본다 (외부 사이트는 `#apply` 등이 붙어 돌아온다)
+    static func postingKey(_ url: String) -> String {
+        String(url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first ?? Substring(url))
+    }
+
+    private mutating func setConfirmed(_ company: String, forPosting url: String) {
+        guard CompanyName(company).isUsable else { return }
+        let key = Self.postingKey(url)
+        confirmedOrder.removeAll { $0 == key }
+        confirmedOrder.append(key)
+        confirmedByPosting[key] = company
+        while confirmedOrder.count > Self.maxConfirmed {
+            confirmedByPosting[confirmedOrder.removeFirst()] = nil
+        }
+    }
 
     public init() {}
 
@@ -43,7 +81,13 @@ public struct CardModel: Equatable, Sendable {
         case let .page(page):
             self.page = page
             manualPinned = false
+            // 이 공고에서 이미 회사를 골랐으면 다시 묻지 않는다
+            if let confirmed = confirmedCompany(forPosting: page.url), CompanyName(confirmed).isUsable {
+                confirm(confirmed, lookup: lookup)
+                return
+            }
             lastQuery = page.companies
+            lastQueryConfirmed = false
             content = Self.content(for: lookup(page.companies))
         case .pageLeft:
             page = nil
@@ -63,11 +107,12 @@ public struct CardModel: Equatable, Sendable {
                 return
             }
             let name = forms.first ?? typed
-            if CompanyName(name).isUsable { lastQuery = [name] }
+            lastQueryConfirmed = false
+            lastQuery = CompanyName(name).isUsable ? [name] : nil
             content = Self.enteredContent(name, lookup: lookup, manual: manualPinned || page == nil)
+            remember(content)
         case let .chosen(name):
-            lastQuery = [name]
-            content = Self.content(for: lookup([name]))
+            confirm(name, lookup: lookup)
         case .recheck:
             recheck(lookup: lookup)
         case .dismissed:
@@ -86,11 +131,36 @@ public struct CardModel: Equatable, Sendable {
 
     private mutating func recheck(lookup: ([String]) -> CompanyLookup) {
         guard let lastQuery, content != .hidden else { return }
-        if case .manual = content {
+        if lastQueryConfirmed, let name = lastQuery.first {
+            content = Self.content(for: Self.confirmedLookup(name, lookup: lookup))
+        } else if case .manual = content {
             content = .manual(lookup: lookup(lastQuery))
         } else {
             content = Self.content(for: lookup(lastQuery))
         }
+    }
+
+    /// 사용자가 고르거나 입력한 이름으로 확정한다. 비슷한 회사가 있어도 선택 창을 다시 띄우지 않는다
+    /// (실측: 고른 이름을 다시 조회하면 또 선택 창이 떠서 확인이 안 눌리는 것처럼 보였다)
+    private mutating func confirm(_ name: String, lookup: ([String]) -> CompanyLookup) {
+        guard CompanyName(name).isUsable else { return }
+        lastQuery = [name]
+        lastQueryConfirmed = true
+        content = Self.content(for: Self.confirmedLookup(name, lookup: lookup))
+        if let page { setConfirmed(name, forPosting: page.url) }
+    }
+
+    /// 확정한 이름의 조회: 12.0에 정확히 같은 회사가 있으면 그 판정, 비슷한 회사만 있으면 기록 없음
+    static func confirmedLookup(_ name: String, lookup: ([String]) -> CompanyLookup) -> CompanyLookup {
+        let result = lookup([name])
+        if case .needsChoice = result { return .clear(company: CompanyName(name).original, info: nil) }
+        return result
+    }
+
+    /// 공고 카드에서 이름을 입력해 회사가 정해지면 그 공고의 회사로 기억한다
+    private mutating func remember(_ content: Content) {
+        guard let page, case let .company(name, _) = content else { return }
+        setConfirmed(name, forPosting: page.url)
     }
 
     /// 조회 결과 → 보일 내용. 회사명이 없으면 수동 카드

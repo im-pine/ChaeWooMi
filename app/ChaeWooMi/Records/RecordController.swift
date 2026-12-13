@@ -65,7 +65,10 @@ final class RecordController {
             submission.company = cards.confirmedCompany ?? ""
         }
         last = submission
-        if let company = complete.autoRecordCompany(lookup: cards.lookup(page.companies)) {
+        // 이 공고에서 회사를 골랐으면(선택 창 · 직접 입력) 그 회사로 기록한다
+        let confirmed = cards.model.confirmedCompany(forPosting: page.url)
+        if let confirmed { submission.company = confirmed }
+        if let company = complete.autoRecordCompany(lookup: cards.lookup(page.companies), confirmed: confirmed) {
             submission.company = company
             last = submission
             form = nil
