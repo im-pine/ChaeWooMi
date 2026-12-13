@@ -1,3 +1,4 @@
+import { EXTERNAL_SYNC, originPattern } from '@/lib/externalMemory';
 import { describeState, type ConnectionState } from '@/lib/native';
 import { RESCAN } from '@/lib/postingWatch';
 import { DEFAULT_CONFIG, domainSite } from '@/lib/siteConfig';
@@ -7,6 +8,8 @@ import type { TabPagesState } from '@/lib/tabPages';
 async function syncTab(tabId: number) {
   const answered = await browser.tabs.sendMessage(tabId, RESCAN).catch(() => false);
   if (answered) return;
+  const allowed = await browser.runtime.sendMessage({ type: EXTERNAL_SYNC, tabId });
+  if (allowed !== true) throw new Error('이 탭의 주소를 알 수 없습니다');
   await browser.scripting.executeScript({
     target: { tabId, allFrames: true },
     files: ['/content-scripts/external.js'],
@@ -34,6 +37,24 @@ function bindSync(tabId: number, syncing: boolean) {
   };
 }
 
+/** "이 사이트는 항상 읽기": 그 도메인 하나만 권한을 받는다. 연동한 공고로 돌아오면 자동으로 읽는다 */
+async function bindAlways(url: string) {
+  const pattern = originPattern(url);
+  const button = document.querySelector<HTMLButtonElement>('#always-button')!;
+  const status = document.querySelector('#always-status')!;
+  if (!pattern) return;
+  const granted = await browser.permissions.contains({ origins: [pattern] });
+  button.hidden = granted;
+  status.textContent = granted
+    ? '이 사이트는 연동한 공고로 돌아오면 자동으로 읽습니다.'
+    : '항상 읽기를 허용하면 연동한 공고로 돌아올 때 자동으로 카드가 뜹니다.';
+  // 권한 요청은 사용자 클릭 안에서만 할 수 있다
+  button.onclick = async () => {
+    await browser.permissions.request({ origins: [pattern] }).catch(() => false);
+    await bindAlways(url);
+  };
+}
+
 /** 외부 사이트: https이고 지정 도메인이 아님 */
 const isExternalUrl = (url: string | undefined) =>
   !!url?.startsWith('https://') && domainSite(url, DEFAULT_CONFIG) === null;
@@ -50,6 +71,7 @@ async function renderSync() {
     tabId,
     urls.some(([id]) => id === tabId),
   );
+  if (tab?.url) await bindAlways(tab.url);
 }
 
 /** 확장 아이콘 팝업: 앱 연결 상태, 외부 사이트 동기화, 설정에 추가된 사이트의 권한 승인 (WEB-002 · SET-005) */
