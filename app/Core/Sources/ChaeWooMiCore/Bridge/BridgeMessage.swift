@@ -46,12 +46,16 @@ public struct ApplyComplete: Equatable, Sendable {
         self.verified = verified
     }
 
-    /// 사람 확인 없이 기록해도 되는 회사. 완료 화면이 그 공고의 것이고 회사가 확정됐을 때만
-    public func autoRecordCompany(lookup: CompanyLookup) -> String? {
+    /// 사람 확인 없이 기록해도 되는 회사. 완료 화면이 그 공고의 것이고 회사가 확정됐을 때만.
+    /// `confirmed`: 이 공고에서 사용자가 고르거나 입력한 회사 (비슷한 회사가 있어 선택 창을 거친 경우)
+    public func autoRecordCompany(lookup: CompanyLookup, confirmed: String? = nil) -> String? {
         guard verified else { return nil }
         switch lookup {
-        case let .caution(company, _), let .clear(company, _): return company
-        default: return nil
+        case let .caution(company, _), let .clear(company, _): return confirmed ?? company
+        // 비슷한 회사가 있어 확정할 수 없으면 사용자가 고른 회사만
+        case .needsChoice: return confirmed
+        // 12.0을 읽지 못했거나 회사명이 없으면 재지원 판정 없이 기록하지 않는다
+        case .needsName, .unavailable: return nil
         }
     }
 }
