@@ -1,4 +1,5 @@
 import { presentPhrases } from '@/lib/completion';
+import { EXTERNAL_START } from '@/lib/externalMemory';
 import { allCompleteTexts, externalCompletionSignal, readExternalPage } from '@/lib/externalPage';
 import { RESCAN, type PageReport } from '@/lib/postingWatch';
 import { configProblems, DEFAULT_CONFIG, hostPatterns, type SiteConfig } from '@/lib/siteConfig';
@@ -73,6 +74,9 @@ export default defineContentScript({
   // 런타임 등록이라 여기 값은 쓰지 않는다. 다른 값을 쓰면 manifest 호스트 권한이 늘어난다
   matches: hostPatterns(DEFAULT_CONFIG),
   async main(ctx) {
+    // 팝업에서 누른 탭이거나, "항상 읽기"를 허용한 사이트에서 전에 동기화한 공고 주소일 때만 읽는다
+    const allowed = await browser.runtime.sendMessage(EXTERNAL_START).catch(() => false);
+    if (allowed !== true) return;
     const watch = watchCompletion(allCompleteTexts(await currentConfig()), ctx);
     if (window !== window.top) return;
     send();
