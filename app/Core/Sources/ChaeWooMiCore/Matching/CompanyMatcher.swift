@@ -16,6 +16,16 @@ public enum CompanyMatcher {
         public let extracted: [String]
         /// 12.0에서 고를 수 있는 회사 (원래 표기, 중복 없음)
         public let existing: [String]
+
+        /// 선택 창 맨 위에 둘 공고의 회사명: 12.0 후보와 같은 이름 · 쓸 수 없는 이름 · 중복은 뺀다
+        /// (실측: 비슷한 회사만 있어 공고의 회사명은 직접 입력해야 했다)
+        public var extractedOptions: [String] {
+            var seen = Set(existing.map { CompanyName($0).key })
+            return extracted.filter { name in
+                let key = CompanyName(name).key
+                return !key.isEmpty && seen.insert(key).inserted
+            }
+        }
     }
 
     /// `candidates`는 공고에서 읽은 회사명 (구조화 데이터 → 메타 → DOM 순)

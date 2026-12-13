@@ -61,7 +61,7 @@ struct ChooserCard: View {
             Text("어느 회사인가요?").font(.system(size: 14, weight: .semibold))
             Text(choice.extracted.joined(separator: " · ")).font(.system(size: 11)).foregroundStyle(.secondary)
             // 공고의 회사명 그대로도 고를 수 있게 맨 위에 둔다 (실측: 비슷한 회사만 있어 직접 입력해야 했다)
-            ForEach(extractedOptions, id: \.self) { company in candidate(company, note: "공고의 회사명") }
+            ForEach(choice.extractedOptions, id: \.self) { company in candidate(company, note: "공고의 회사명") }
             ForEach(choice.existing, id: \.self) { company in candidate(company) }
             newCompany
             HStack {
@@ -74,15 +74,6 @@ struct ChooserCard: View {
         .frame(width: CardTheme.chooserWidth - 20, alignment: .leading)
         .cardBackground()
         .onAppear { newName = choice.extracted.first ?? "" }
-    }
-
-    /// 12.0 후보와 같은 이름은 빼고 공고의 회사명만
-    private var extractedOptions: [String] {
-        var seen = Set(choice.existing.map { CompanyName($0).key })
-        return choice.extracted.filter { name in
-            let key = CompanyName(name).key
-            return !key.isEmpty && seen.insert(key).inserted
-        }
     }
 
     private var chosenName: String? {

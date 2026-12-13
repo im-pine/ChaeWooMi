@@ -27,6 +27,15 @@ struct CompanyChooserTests {
         #expect(model.content == .choosing(.init(extracted: ["가상전자(주)"], existing: ["가상전자서비스(주)"])))
     }
 
+    @Test("선택 창 맨 위 선택지: 공고의 회사명만, 12.0 후보와 같은 이름 · 빈 이름 · 중복은 뺀다 (리뷰봇 #74)")
+    func extractedOptions() {
+        let choice = CompanyMatcher.Choice(
+            extracted: ["가상전자(주)", "(주)가상전자", "가상전자서비스", "(주)"],
+            existing: ["가상전자서비스(주)"]
+        )
+        #expect(choice.extractedOptions == ["가상전자(주)"])
+    }
+
     @Test("공고의 회사명을 고르면 선택 창이 다시 뜨지 않고 기록 없음 카드가 된다")
     func choosingExtractedIsFinal() {
         var model = CardModel()

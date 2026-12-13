@@ -51,15 +51,11 @@ public struct ApplyComplete: Equatable, Sendable {
     public func autoRecordCompany(lookup: CompanyLookup, confirmed: String? = nil) -> String? {
         guard verified else { return nil }
         switch lookup {
-        // 12.0을 읽은 상태에서만 고른 회사를 쓴다 (못 읽으면 재지원 판정 없이 기록하지 않는다)
-        case .caution, .clear, .needsChoice:
-            if let confirmed { return confirmed }
-        case .needsName, .unavailable:
-            return nil
-        }
-        switch lookup {
-        case let .caution(company, _), let .clear(company, _): return company
-        default: return nil
+        case let .caution(company, _), let .clear(company, _): return confirmed ?? company
+        // 비슷한 회사가 있어 확정할 수 없으면 사용자가 고른 회사만
+        case .needsChoice: return confirmed
+        // 12.0을 읽지 못했거나 회사명이 없으면 재지원 판정 없이 기록하지 않는다
+        case .needsName, .unavailable: return nil
         }
     }
 }
