@@ -1,4 +1,13 @@
 import { createConnection } from '@/lib/connection';
+import {
+  EXTERNAL_AUTO_SCRIPT_ID,
+  EXTERNAL_START,
+  EXTERNAL_SYNC,
+  grantedExternalOrigins,
+  pageKey,
+  remember,
+  REMEMBERED_KEY,
+} from '@/lib/externalMemory';
 import type { ConnectionState } from '@/lib/native';
 import type { ExtensionToApp, JobPageMessage } from '@/lib/protocol';
 import { RESCAN, type PageReport } from '@/lib/postingWatch';
@@ -6,6 +15,7 @@ import { POSTING_SCRIPT_ID, splitByPermission } from '@/lib/registration';
 import {
   configProblems,
   DEFAULT_CONFIG,
+  hostPatterns,
   domainSite,
   postingSite,
   type SiteConfig,
@@ -99,6 +109,84 @@ async function currentConfig(): Promise<SiteConfig> {
 }
 
 /** 설정 도메인 중 권한이 있는 곳에만 공고 콘텐츠 스크립트를 등록하고, 승인이 필요한 도메인을 저장한다 */
+const isSyncRequest = (message: unknown): message is { type: string; tabId: number } =>
+  typeof message === 'object' &&
+  message !== null &&
+  (message as { type?: unknown }).type === EXTERNAL_SYNC &&
+  typeof (message as { tabId?: unknown }).tabId === 'number';
+
+/**
+ * 팝업에서 동기화를 누른 탭과 그때의 주소 (해시 뺀 주소). 그 탭이 그 주소에 있는 동안만 기억 여부와 상관없이 읽는다.
+ * 다른 주소로 옮기면 읽지 않는다 (실측: 누른 뒤 곧바로 같은 사이트의 다른 공고로 가도 읽었다)
+ */
+const syncRequests = new Map<number, string>();
+/** 동기화 허락을 지우는 타이머 (같은 탭에서 다시 누르면 이전 타이머를 끊는다) */
+const syncTimers = new Map<number, ReturnType<typeof setTimeout>>();
+/** 외부 스크립트 등록을 차례로 한다 (겹치면 같은 id로 두 번 등록해 실패할 수 있다) */
+let externalRegistration: Promise<void> = Promise.resolve();
+
+/** "항상 읽기"를 허용한 외부 사이트에 외부 스크립트를 등록한다. 스크립트는 기억한 공고 주소에서만 읽는다 */
+function registerExternalScript() {
+  externalRegistration = externalRegistration
+    .then(registerExternalScriptNow)
+    .catch(() => undefined);
+  return externalRegistration;
+}
+
+async function registerExternalScriptNow() {
+  const { origins = [] } = await browser.permissions.getAll();
+  // 지정 사이트(지금 설정 · 기본 설정)는 공고 스크립트가 맡는다
+  const granted = grantedExternalOrigins(
+    origins,
+    await currentConfig(),
+    hostPatterns(DEFAULT_CONFIG),
+  );
+  await browser.scripting
+    .unregisterContentScripts({ ids: [EXTERNAL_AUTO_SCRIPT_ID] })
+    .catch(() => undefined);
+  if (granted.length === 0) return;
+  await browser.scripting.registerContentScripts([
+    {
+      id: EXTERNAL_AUTO_SCRIPT_ID,
+      matches: granted,
+      js: ['content-scripts/external.js'],
+      runAt: 'document_idle',
+      allFrames: true,
+    },
+  ]);
+}
+
+/** 동기화를 누른 순간의 주소로 10초 동안 허락한다. 주소를 모르면 허락하지 않는다 (팝업이 실패를 알린다) */
+function allowSync(tabId: number, url: string | undefined): boolean {
+  if (!url) return false;
+  syncRequests.set(tabId, pageKey(url));
+  clearTimeout(syncTimers.get(tabId));
+  syncTimers.set(
+    tabId,
+    setTimeout(() => {
+      syncRequests.delete(tabId);
+      syncTimers.delete(tabId);
+    }, 10_000),
+  );
+  return true;
+}
+
+/** 외부 스크립트가 이 탭을 읽어도 되는가: 팝업에서 누른 탭이거나, 전에 동기화한 공고 주소 */
+async function mayReadExternal(tab: { id?: number; url?: string } | undefined): Promise<boolean> {
+  if (!tab?.url) return false;
+  if (tab.id !== undefined && syncRequests.get(tab.id) === pageKey(tab.url)) return true;
+  const remembered = ((await browser.storage.local.get(REMEMBERED_KEY))[REMEMBERED_KEY] ??
+    []) as string[];
+  return remembered.includes(pageKey(tab.url));
+}
+
+/** 동기화한 외부 공고 주소를 기억한다 (허용한 사이트에서 돌아오면 자동으로 다시 읽는다) */
+async function rememberExternal(url: string) {
+  const list = ((await browser.storage.local.get(REMEMBERED_KEY))[REMEMBERED_KEY] ??
+    []) as string[];
+  await browser.storage.local.set({ [REMEMBERED_KEY]: remember(list, url) });
+}
+
 async function registerPostingScript() {
   const { granted, missing } = await splitByPermission(await currentConfig(), (pattern) =>
     browser.permissions.contains({ origins: [pattern] }),
@@ -158,7 +246,11 @@ function createAppConnection() {
     },
     // 앱 소유 지원 사이트 설정. 공고 인식은 이 값을 쓰고, 없으면 기본값 (WEB-014)
     onConfig: (config) =>
-      void browser.storage.local.set({ siteConfig: config }).then(registerPostingScript),
+      void browser.storage.local.set({ siteConfig: config }).then(async () => {
+        // 지정 사이트가 바뀌면 외부 스크립트가 맡는 사이트도 바뀐다
+        await registerPostingScript();
+        await registerExternalScript();
+      }),
     onRescan: (reload) => void ready.then(() => rescanActiveTab(connection.post, reload)),
   });
   return connection;
@@ -210,6 +302,7 @@ function handleReport(
   saveTabs();
   if (message) post(message);
   if (message && report.kind === 'posting') void askLaunch(tabId, report.page, post);
+  if (report.kind === 'posting' && report.externalUrl) void rememberExternal(report.externalUrl);
 }
 
 /** 콘텐츠 스크립트 보고. 지원 탭이 공고와 같은 사이트인지(서브도메인이 달라도) 설정 도메인으로 본다 */
@@ -274,6 +367,42 @@ function listenTabs(post: (message: ExtensionToApp) => void) {
   );
 }
 
+/** 권한이 바뀌면(사이트 추가 · 항상 읽기 허용) 공고 · 외부 스크립트를 다시 등록한다 */
+function listenPermissions() {
+  const onPermissions = () => {
+    void registerPostingScript();
+    void registerExternalScript();
+  };
+  void registerExternalScript();
+  browser.permissions.onAdded.addListener(onPermissions);
+  browser.permissions.onRemoved.addListener(onPermissions);
+}
+
+/** 팝업 · 콘텐츠 스크립트 메시지 (연결 상태, 다시 연결, 외부 동기화 허락, 공고 보고) */
+function listenMessages(connection: ReturnType<typeof createAppConnection>) {
+  browser.runtime.onMessage.addListener((message: unknown, sender) => {
+    if (message === 'connection-state') return Promise.resolve(state);
+    if (message === 'reconnect') connection.connect();
+    if (message === EXTERNAL_START) return mayReadExternal(sender.tab);
+    if (isSyncRequest(message)) {
+      // 동기화를 누른 순간의 탭 주소로 허락한다 (팝업을 열어 activeTab 권한이 있어 주소가 보인다)
+      return browser.tabs.get(message.tabId).then((tab) => allowSync(message.tabId, tab.url));
+    }
+    const tabId = sender.tab?.id;
+    if (
+      typeof message === 'object' &&
+      message !== null &&
+      'kind' in message &&
+      tabId !== undefined
+    ) {
+      void ready.then(() =>
+        receiveReport(message as PageReport, tabId, sender.url, connection.post),
+      );
+    }
+    return undefined;
+  });
+}
+
 export default defineBackground(() => {
   // service worker 이벤트 리스너는 시작할 때 바로 등록해야 깨운 이벤트를 놓치지 않는다. 저장된 기억은 따로 읽는다
   ready = browser.storage.session
@@ -297,22 +426,6 @@ export default defineBackground(() => {
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === RECONNECT_ALARM && !connection.isConnected()) connection.connect();
   });
-  browser.permissions.onAdded.addListener(() => void registerPostingScript());
-  browser.permissions.onRemoved.addListener(() => void registerPostingScript());
-  browser.runtime.onMessage.addListener((message: unknown, sender) => {
-    if (message === 'connection-state') return Promise.resolve(state);
-    if (message === 'reconnect') connection.connect();
-    const tabId = sender.tab?.id;
-    if (
-      typeof message === 'object' &&
-      message !== null &&
-      'kind' in message &&
-      tabId !== undefined
-    ) {
-      void ready.then(() =>
-        receiveReport(message as PageReport, tabId, sender.url, connection.post),
-      );
-    }
-    return undefined;
-  });
+  listenPermissions();
+  listenMessages(connection);
 });
